@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from sqlalchemy import DateTime, Engine, ForeignKey, Index, create_engine, event
@@ -44,6 +44,23 @@ class TeamRow(Base):
     conference_logo_url: Mapped[str | None]
 
 
+class PlayerRow(Base):
+    __tablename__ = "players"
+
+    id: Mapped[str] = mapped_column(primary_key=True)
+    league: Mapped[str] = mapped_column(index=True)
+    display_name: Mapped[str]
+    first_name: Mapped[str | None]
+    last_name: Mapped[str | None]
+    position: Mapped[str | None]
+    birth_date: Mapped[date | None]
+    height: Mapped[int | None]
+    weight: Mapped[int | None]
+    college: Mapped[str | None]
+    headshot_url: Mapped[str | None]
+    rookie_season: Mapped[int | None]
+
+
 class GameRow(Base):
     __tablename__ = "games"
     __table_args__ = (Index("ix_games_schedule", "league", "season", "season_type", "week"),)
@@ -66,8 +83,6 @@ class GameRow(Base):
     referee: Mapped[str | None]
     home_coach: Mapped[str | None]
     away_coach: Mapped[str | None]
-    home_quarterback: Mapped[str | None]
-    away_quarterback: Mapped[str | None]
     home_rest_days: Mapped[int | None]
     away_rest_days: Mapped[int | None]
     division_game: Mapped[bool]
@@ -81,6 +96,8 @@ class GameRow(Base):
     under_odds: Mapped[int | None]
     home_team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"), index=True)
     away_team_id: Mapped[str] = mapped_column(ForeignKey("teams.id"), index=True)
+    home_quarterback_id: Mapped[str | None] = mapped_column(ForeignKey("players.id"))
+    away_quarterback_id: Mapped[str | None] = mapped_column(ForeignKey("players.id"))
 
 
 class DriveRow(Base):
@@ -117,6 +134,11 @@ class FootballPlayRow(Base):
     drive_id: Mapped[str | None] = mapped_column(ForeignKey("drives.id"), index=True)
     possession_team_id: Mapped[str | None] = mapped_column(ForeignKey("teams.id"))
     penalty_team_id: Mapped[str | None] = mapped_column(ForeignKey("teams.id"))
+    passer_id: Mapped[str | None] = mapped_column(ForeignKey("players.id"), index=True)
+    rusher_id: Mapped[str | None] = mapped_column(ForeignKey("players.id"), index=True)
+    receiver_id: Mapped[str | None] = mapped_column(ForeignKey("players.id"), index=True)
+    kicker_id: Mapped[str | None] = mapped_column(ForeignKey("players.id"), index=True)
+    returner_id: Mapped[str | None] = mapped_column(ForeignKey("players.id"), index=True)
     sequence: Mapped[int]
     period: Mapped[int]
     clock: Mapped[str | None]

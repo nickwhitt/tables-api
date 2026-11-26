@@ -8,16 +8,17 @@ from sqlalchemy.orm import sessionmaker
 from tables.api.app import create_app
 from tables.config import Settings
 from tables.domain.football import FootballGame
-from tables.nflverse.client import SCHEDULES, TEAMS, pbp_asset
+from tables.nflverse.client import PLAYERS, SCHEDULES, TEAMS, pbp_asset
 from tables.nflverse.files import read_rows
 from tables.nflverse.mapping import build_game
-from tables.nflverse.models import PlayRow, ScheduleRow, TeamRow
+from tables.nflverse.models import PlayerRow, PlayRow, ScheduleRow, TeamRow
 from tables.store.db import create_db_engine
 from tables.store.repo import save_football_game
 
 # Trimmed copies of nflverse release files (CC-BY 4.0), laid out by asset path.
 FIXTURES = Path(__file__).parent / "fixtures" / "nflverse"
 GAME_ID = "2026_01_ATL_PIT"  # final: ATL 13 @ PIT 20
+UNLISTED_PLAYER_ID = "00-0038558"  # credited on plays, absent from the players file
 NO_PLAYS_ID = "2026_01_NE_SEA"  # final, but absent from the pbp fixture
 FUTURE_ID = "2026_13_HOU_PIT"  # not played yet
 
@@ -37,15 +38,23 @@ def teams() -> dict[str, TeamRow]:
 
 
 @pytest.fixture
+def players() -> dict[str, PlayerRow]:
+    return {r.gsis_id: r for r in read_rows(fixture_bytes(PLAYERS), PlayerRow)}
+
+
+@pytest.fixture
 def plays() -> list[PlayRow]:
     return read_rows(fixture_bytes(pbp_asset(2026)), PlayRow)
 
 
 @pytest.fixture
 def football_game(
-    schedule: dict[str, ScheduleRow], teams: dict[str, TeamRow], plays: list[PlayRow]
+    schedule: dict[str, ScheduleRow],
+    teams: dict[str, TeamRow],
+    plays: list[PlayRow],
+    players: dict[str, PlayerRow],
 ) -> FootballGame:
-    return build_game(schedule[GAME_ID], teams, plays)
+    return build_game(schedule[GAME_ID], teams, plays, players)
 
 
 @pytest.fixture

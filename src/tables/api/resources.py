@@ -3,7 +3,16 @@ from typing import Annotated, ClassVar, Literal
 from fastapi import Request
 from pydantic import BaseModel, Field
 
-from tables.domain.common import Game, GameAttributes, Team, TeamAttributes, split_team_id
+from tables.domain.common import (
+    Game,
+    GameAttributes,
+    Player,
+    PlayerAttributes,
+    Team,
+    TeamAttributes,
+    split_player_id,
+    split_team_id,
+)
 from tables.domain.football import (
     Drive,
     DriveAttributes,
@@ -20,6 +29,7 @@ from tables.jsonapi.document import (
 from tables.leagues import League
 
 TEAMS = "teams"
+PLAYERS = "players"
 GAMES = "games"
 DRIVES = "drives"
 FOOTBALL_PLAYS = "footballPlays"
@@ -30,11 +40,16 @@ class TeamResource(Resource):
     attributes: TeamAttributes
 
 
+class PlayerResource(Resource):
+    type: Literal["players"]
+    attributes: PlayerAttributes
+
+
 class GameResource(Resource):
     type: Literal["games"]
     attributes: GameAttributes
     relationship_names: ClassVar[frozenset[str]] = frozenset(
-        {"homeTeam", "awayTeam", "drives", "plays"}
+        {"homeTeam", "awayTeam", "homeQuarterback", "awayQuarterback", "drives", "plays"}
     )
 
 
@@ -48,12 +63,22 @@ class FootballPlayResource(Resource):
     type: Literal["footballPlays"]
     attributes: FootballPlayAttributes
     relationship_names: ClassVar[frozenset[str]] = frozenset(
-        {"game", "drive", "possessionTeam", "penaltyTeam"}
+        {
+            "game",
+            "drive",
+            "possessionTeam",
+            "penaltyTeam",
+            "passer",
+            "rusher",
+            "receiver",
+            "kicker",
+            "returner",
+        }
     )
 
 
 IncludedResource = Annotated[
-    TeamResource | GameResource | DriveResource | FootballPlayResource,
+    TeamResource | PlayerResource | GameResource | DriveResource | FootballPlayResource,
     Field(discriminator="type"),
 ]
 
@@ -78,8 +103,12 @@ class DriveListDocument(Document[list[DriveResource]]):
     pass
 
 
-class FootballPlayListDocument(Document[list[FootballPlayResource]]):
+class PlayerDocument(Document[PlayerResource]):
     pass
+
+
+class FootballPlayListDocument(Document[list[FootballPlayResource]]):
+    included: list[IncludedResource] | None = None
 
 
 def _field_names(resource: type[Resource]) -> frozenset[str]:
@@ -92,6 +121,7 @@ def _field_names(resource: type[Resource]) -> frozenset[str]:
 # Valid `fields[type]` names per resource type.
 FIELDS: dict[str, frozenset[str]] = {
     TEAMS: _field_names(TeamResource),
+    PLAYERS: _field_names(PlayerResource),
     GAMES: _field_names(GameResource),
     DRIVES: _field_names(DriveResource),
     FOOTBALL_PLAYS: _field_names(FootballPlayResource),
@@ -99,7 +129,8 @@ FIELDS: dict[str, frozenset[str]] = {
 
 
 class Urls:
-    """Canonical URLs: /{league}/teams/{abbr} and /{league}/games/{season}/{week}/{home}."""
+    """Canonical URLs: /{league}/teams/{abbr}, /{league}/players/{gsis_id} and
+    /{league}/games/{season}/{week}/{home}."""
 
     def __init__(self, request: Request) -> None:
         self.base = str(request.base_url).rstrip("/")
@@ -107,6 +138,10 @@ class Urls:
     def team(self, team_id: str) -> str:
         league, abbreviation = split_team_id(team_id)
         return f"{self.base}/{league}/teams/{abbreviation}"
+
+    def player(self, player_id: str) -> str:
+        league, gsis_id = split_player_id(player_id)
+        return f"{self.base}/{league}/players/{gsis_id}"
 
     def week(self, league: League, season: int, week: int) -> str:
         return f"{self.base}/{league}/games/{season}/{week}"
@@ -144,6 +179,15 @@ def team_resource(team: Team, url: Urls) -> TeamResource:
     )
 
 
+def player_resource(player: Player, url: Urls) -> PlayerResource:
+    return PlayerResource(
+        type=PLAYERS,
+        id=player.id,
+        attributes=_attributes(PlayerAttributes, player),
+        links=Links(self_=url.player(player.id)),
+    )
+
+
 def game_resource(
     game: Game,
     url: Urls,
@@ -152,6 +196,7 @@ def game_resource(
     play_ids: list[str] | None = None,
 ) -> GameResource:
     game_url = url.game(game)
+    home_qb, away_qb = game.home_quarterback_id, game.away_quarterback_id
     return GameResource(
         type=GAMES,
         id=game.id,
@@ -159,6 +204,8 @@ def game_resource(
         relationships={
             "homeTeam": _to_one(TEAMS, game.home_team_id, url.team(game.home_team_id)),
             "awayTeam": _to_one(TEAMS, game.away_team_id, url.team(game.away_team_id)),
+            "homeQuarterback": _to_one(PLAYERS, home_qb, url.player(home_qb) if home_qb else None),
+            "awayQuarterback": _to_one(PLAYERS, away_qb, url.player(away_qb) if away_qb else None),
             "drives": _to_many(DRIVES, drive_ids, f"{game_url}/drives"),
             "plays": _to_many(FOOTBALL_PLAYS, play_ids, f"{game_url}/plays"),
         },
@@ -186,6 +233,8 @@ def drive_resource(drive: Drive, game_url: str, url: Urls) -> DriveResource:
 def football_play_resource(play: FootballPlay, game_url: str, url: Urls) -> FootballPlayResource:
     team = play.possession_team_id
     penalty_team = play.penalty_team_id
+    passer, rusher, receiver = play.passer_id, play.rusher_id, play.receiver_id
+    kicker, returner = play.kicker_id, play.returner_id
     return FootballPlayResource(
         type=FOOTBALL_PLAYS,
         id=play.id,
@@ -197,5 +246,10 @@ def football_play_resource(play: FootballPlay, game_url: str, url: Urls) -> Foot
             "penaltyTeam": _to_one(
                 TEAMS, penalty_team, url.team(penalty_team) if penalty_team else None
             ),
+            "passer": _to_one(PLAYERS, passer, url.player(passer) if passer else None),
+            "rusher": _to_one(PLAYERS, rusher, url.player(rusher) if rusher else None),
+            "receiver": _to_one(PLAYERS, receiver, url.player(receiver) if receiver else None),
+            "kicker": _to_one(PLAYERS, kicker, url.player(kicker) if kicker else None),
+            "returner": _to_one(PLAYERS, returner, url.player(returner) if returner else None),
         },
     )

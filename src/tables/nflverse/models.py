@@ -43,6 +43,8 @@ class ScheduleRow(NflverseRow):
     referee: str | None
     home_coach: str | None
     away_coach: str | None
+    home_qb_id: str | None
+    away_qb_id: str | None
     home_qb_name: str | None
     away_qb_name: str | None
     home_rest: int | None
@@ -74,6 +76,22 @@ class TeamRow(NflverseRow):
     team_logo_squared: str | None
     team_wordmark: str | None
     team_conference_logo: str | None
+
+
+class PlayerRow(NflverseRow):
+    """players/players.csv.gz"""
+
+    gsis_id: str
+    display_name: str
+    first_name: str | None
+    last_name: str | None
+    position: str | None
+    birth_date: date | None
+    height: int | None  # inches
+    weight: int | None  # pounds
+    college_name: str | None
+    headshot: str | None
+    rookie_season: int | None
 
 
 class PlayRow(NflverseRow):
@@ -135,6 +153,20 @@ class PlayRow(NflverseRow):
     penalty_type: str | None
     penalty_yards: int | None
     penalty_team: str | None
+    passer_player_id: str | None
+    passer_player_name: str | None
+    rusher_player_id: str | None
+    rusher_player_name: str | None
+    receiver_player_id: str | None
+    receiver_player_name: str | None
+    kicker_player_id: str | None
+    kicker_player_name: str | None
+    punter_player_id: str | None
+    punter_player_name: str | None
+    kickoff_returner_player_id: str | None
+    kickoff_returner_player_name: str | None
+    punt_returner_player_id: str | None
+    punt_returner_player_name: str | None
     replay_or_challenge: Flag
     replay_or_challenge_result: str | None
     game_seconds_remaining: int | None

@@ -6,9 +6,9 @@ from tables.domain.common import SeasonType
 from tables.domain.football import FootballGame
 from tables.nflverse.files import read_rows
 from tables.nflverse.mapping import GameNotFinalError, GameUnavailableError, build_game
-from tables.nflverse.models import NflverseRow, PlayRow, ScheduleRow, TeamRow
+from tables.nflverse.models import NflverseRow, PlayerRow, PlayRow, ScheduleRow, TeamRow
 
-from .conftest import FUTURE_ID, GAME_ID
+from .conftest import FUTURE_ID, GAME_ID, UNLISTED_PLAYER_ID
 
 
 def test_game(football_game: FootballGame) -> None:
@@ -106,7 +106,7 @@ def test_game_details(football_game: FootballGame) -> None:
     game = football_game.game
     assert (game.stadium, game.roof, game.surface) == ("Acrisure Stadium", "outdoors", "grass")
     assert (game.temperature, game.wind_speed, game.referee) == (77, 4, "Brad Rogers")
-    assert (game.home_coach, game.away_quarterback) == ("Mike McCarthy", "Cooper Rush")
+    assert (game.home_coach, game.away_quarterback_id) == ("Mike McCarthy", "nfl-00-0033662")
     assert (game.spread, game.over_under, game.home_moneyline) == (6.5, 40.5, -298)
     assert (game.home_rest_days, game.division_game) == (7, False)
 
@@ -142,3 +142,46 @@ def test_play_details(football_game: FootballGame) -> None:
 def test_drive_details(football_game: FootballGame) -> None:
     assert not football_game.drives[0].reached_red_zone
     assert any(d.reached_red_zone for d in football_game.drives)
+
+
+def test_players_are_the_ones_credited_on_plays(football_game: FootballGame) -> None:
+    ids = {p.id for p in football_game.players}
+    assert len(ids) == 22
+    assert "nfl-00-0033873" not in ids
+    rodgers = next(p for p in football_game.players if p.id == "nfl-00-0023459")
+    assert (rodgers.display_name, rodgers.position, rodgers.height) == ("Aaron Rodgers", "QB", 74)
+    assert rodgers.headshot_url and rodgers.birth_date
+    play_ids = {
+        i
+        for p in football_game.plays
+        for i in (p.passer_id, p.rusher_id, p.receiver_id, p.kicker_id, p.returner_id)
+        if i
+    }
+    assert play_ids == ids
+
+
+def test_player_missing_from_players_file_keeps_the_plays_name(
+    football_game: FootballGame,
+) -> None:
+    washington = next(p for p in football_game.players if p.id == f"nfl-{UNLISTED_PLAYER_ID}")
+    assert washington.display_name == "D.Washington"
+    assert washington.position is None and washington.headshot_url is None
+
+
+def test_starting_quarterbacks_are_players_even_when_not_credited(
+    schedule: dict[str, ScheduleRow],
+    teams: dict[str, TeamRow],
+    plays: list[PlayRow],
+    players: dict[str, PlayerRow],
+) -> None:
+    row = schedule[GAME_ID].model_copy(update={"home_qb_id": "00-0033873"})
+    game = build_game(row, teams, plays, players)
+    assert game.game.home_quarterback_id == "nfl-00-0033873"
+    mahomes = next(p for p in game.players if p.id == "nfl-00-0033873")
+    assert mahomes.display_name == "Patrick Mahomes"
+    assert len(game.players) == 23
+
+    unlisted = build_game(row.model_copy(update={"home_qb_id": "00-0000001"}), teams, plays, {})
+    assert next(p for p in unlisted.players if p.id == "nfl-00-0000001").display_name == (
+        "Aaron Rodgers"
+    )

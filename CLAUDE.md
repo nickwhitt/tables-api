@@ -52,14 +52,16 @@ nflverse release files -> nflverse/ (models, files, mapping) -> domain/ -> store
   - `pbp/play_by_play_{season}.csv.gz`: every play of the season (~11 MB, ~370 columns).
   - `schedules/games.csv.gz`: every game since 1999, with scores once final.
   - `teams/teams_colors_logos.csv.gz`: names, conferences, divisions, colors.
+  - `players/players.csv.gz`: every player (~2.5 MB): full name, position, birth date,
+    height, weight, college, headshot.
 - Why nflverse, decided 2026-11-26:
   - It's CC BY 4.0. ESPN's Terms of Use prohibit automated extraction into a database
     and redistribution, even non-commercially.
   - NFL.com's API (`api.nfl.com`) needs auth tokens, and its old public feed is gone.
   - Bulk season files suit a weekly job better than per-game API calls.
   - Its game ids are already built from facts.
-  - It has structured player columns and advanced stats (EPA, win probability). The
-    advanced stats are exposed; the player columns aren't used yet.
+  - It has structured player columns and advanced stats (EPA, win probability). Both are
+    exposed in part: see Domain notes.
 - The pbp file is rebuilt daily at about 05:03 ET, so Tuesday's file should include
   Monday Night Football. Confirm this on a real Tuesday before relying on it.
 - The ESPN adapter it replaced is in git history, in the commit before the switch. ESPN
@@ -106,6 +108,8 @@ nflverse release files -> nflverse/ (models, files, mapping) -> domain/ -> store
 - Teams: `nfl-{abbr}` in lowercase (`nfl-pit`), from nflverse's abbreviations.
 - Drives: `{game_id}-d{fixed_drive}`. nflverse's `fixed_drive` corrects the NFL's raw
   drive numbers.
+- Players: `nfl-{gsis_id}` in lowercase (`nfl-00-0023459`), from the GSIS id that
+  nflverse uses in both the pbp and players files.
 - Plays: `{game_id}-{play_id}`. The NFL's `play_id` is stable across data corrections,
   but it isn't sorted. Play `sequence` is our own 1..n ordinal from `order_sequence`.
 
@@ -114,6 +118,7 @@ Decided 2026-11-26:
 
 ```
 /{league}/teams[/{team}]
+/{league}/players/{player}
 /{league}/games/latest
 /{league}/games/{season}[/{week}[/{team}[/drives|/plays]]]
 ```
@@ -143,9 +148,9 @@ Decided 2026-11-26:
 - Other leagues will need their own game key: MLB has no weeks and plays doubleheaders.
 
 ### JSON:API
-- Resource types: `games`, `teams`, `drives`, `footballPlays`. Plays get a type per
-  sport, because football and baseball plays share almost no fields. `games` and
-  `teams` are shared across sports.
+- Resource types: `games`, `teams`, `players`, `drives`, `footballPlays`. Plays get a type
+  per sport, because football and baseball plays share almost no fields. `games`,
+  `teams` and `players` are shared across sports.
 - `include`, sparse fieldsets (`fields[type]`), filters (`filter[...]`) and paging
   (`page[number]`, `page[size]`) are declared under their literal bracketed names,
   so they show up in OpenAPI/Swagger. `fieldsets_param` builds its signature
@@ -160,26 +165,39 @@ Decided 2026-11-26:
 - Every error, including FastAPI's own 404s and validation errors, is a JSON:API
   error document. Invalid query params return 400, not FastAPI's default 422, as
   the spec requires.
-- Not built yet: `Accept`/`Content-Type` media-type negotiation (406/415), and player
-  resources (nflverse has passer, rusher and receiver ids and names per play).
+- Not built yet: `Accept`/`Content-Type` media-type negotiation (406/415).
 
 ### Domain notes
 - Games have no state attribute, since every stored game is final.
 - `startTime` comes from the schedule's `gameday` + `gametime`, which are US/Eastern.
 - `homeScore`/`awayScore` on a play include that play's points.
 - `possessionTeam` is nflverse's `posteam`. On kickoffs that's the receiving team.
-- Games carry the schedule's stadium, weather, officials, coaches, starting quarterbacks
-  (names only), rest days and betting lines. `spread` is positive when the home team was
+- Games carry the schedule's stadium, weather, officials, coaches, rest days and betting
+  lines. Officials and coaches are names, because nflverse gives no ids for them. `spread` is positive when the home team was
   favored. Teams carry all four colors and logo URLs.
 - Plays expose situation fields, outcome flags and nflverse's modeled values (expected
   points, win probability, completion probability, pass rate over expected). Flags
   are booleans and blank cells become false; modeled values stay null where nflverse
   has none (non-plays).
 - `penaltyTeam` is a to-one relationship to the team that committed the penalty.
-- Deliberately not exposed: the ~110 player columns, the cumulative `total_*_epa`/`wpa`
-  columns, `lateral_*` and per-tackler fields, the minor kickoff and punt flags,
-  `play_clock` (always 0), cross-reference ids (ESPN, PFR, PFF) and the drive start and
-  end play ids.
+- Players are the starting quarterbacks and those credited on an ingested play as passer,
+  rusher, receiver, kicker or returner, so every player a game or play links to resolves. Games link to
+  their quarterbacks with to-one `homeQuarterback` and `awayQuarterback` relationships
+  (with `include`), not name attributes, so a name has one source. Details come from the players file. An id missing
+  from it gets a player with the schedule's or play's name and no other attributes, rather
+  than a dangling link. A player carries no team, because it changes; use the play's
+  `possessionTeam`. There is no player list (it would be unbounded), no player stats
+  (clients sum plays) and no player route under `games`.
+- Plays link to `passer`, `rusher`, `receiver`, `kicker` and `returner` (to-one, with
+  `include` on the play list) and filter by `filter[player]`, which matches any role.
+  `kicker` is nflverse's `kicker_player_id` (kickoffs, field goals, extra points) or
+  `punter_player_id`, and `returner` is its kickoff or punt returner. A play is only ever
+  one of those kinds, so each pair collapses to one role. Tacklers, the interceptor and
+  the sacker are not linked.
+- Deliberately not exposed: the other player columns (tacklers, laterals, per-player
+  stats and jersey numbers), the cumulative `total_*_epa`/`wpa` columns, the minor kickoff
+  and punt flags, `play_clock` (always 0), cross-reference ids (ESPN, PFR, PFF) and the
+  drive start and end play ids.
 - Play rows include non-plays (`game_start`, `timeout`, `end_quarter`, `end_game`).
 - `playType` is nflverse's `play_type_nfl` in lowercase. Drive `startReason`/`endReason`
   are its drive transitions in lowercase.

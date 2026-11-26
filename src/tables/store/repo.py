@@ -3,16 +3,18 @@ from collections.abc import Iterable
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from tables.domain.common import Game, Team
+from tables.domain.common import Game, Player, Team
 from tables.domain.football import Drive, FootballGame, FootballPlay
 from tables.leagues import League
-from tables.store.db import DriveRow, FootballPlayRow, GameRow, TeamRow
+from tables.store.db import DriveRow, FootballPlayRow, GameRow, PlayerRow, TeamRow
 
 
 def save_football_game(session: Session, fg: FootballGame) -> None:
     """Upserts the game and teams; replaces its drives and plays."""
     for team in fg.teams:
         session.merge(TeamRow(**team.model_dump(by_alias=False)))
+    for player in fg.players:
+        session.merge(PlayerRow(**player.model_dump(by_alias=False)))
     session.merge(GameRow(**fg.game.model_dump(by_alias=False)))
     session.flush()
 
@@ -102,6 +104,18 @@ def list_teams(session: Session, *, league: League | None = None) -> list[Team]:
     return [Team.model_validate(r) for r in session.scalars(stmt)]
 
 
+def get_player(session: Session, player_id: str) -> Player | None:
+    row = session.get(PlayerRow, player_id)
+    return Player.model_validate(row) if row else None
+
+
+def get_players(session: Session, player_ids: Iterable[str]) -> list[Player]:
+    rows = session.scalars(
+        select(PlayerRow).where(PlayerRow.id.in_(set(player_ids))).order_by(PlayerRow.id)
+    )
+    return [Player.model_validate(r) for r in rows]
+
+
 def get_drives(session: Session, game_id: str) -> list[Drive]:
     rows = session.scalars(
         select(DriveRow).where(DriveRow.game_id == game_id).order_by(DriveRow.sequence)
@@ -115,11 +129,22 @@ def get_plays(
     *,
     period: int | None = None,
     drive_id: str | None = None,
+    player_id: str | None = None,
 ) -> list[FootballPlay]:
     stmt = select(FootballPlayRow).where(FootballPlayRow.game_id == game_id)
     if period is not None:
         stmt = stmt.where(FootballPlayRow.period == period)
     if drive_id is not None:
         stmt = stmt.where(FootballPlayRow.drive_id == drive_id)
+    if player_id is not None:
+        stmt = stmt.where(
+            or_(
+                FootballPlayRow.passer_id == player_id,
+                FootballPlayRow.rusher_id == player_id,
+                FootballPlayRow.receiver_id == player_id,
+                FootballPlayRow.kicker_id == player_id,
+                FootballPlayRow.returner_id == player_id,
+            )
+        )
     rows = session.scalars(stmt.order_by(FootballPlayRow.sequence))
     return [FootballPlay.model_validate(r) for r in rows]

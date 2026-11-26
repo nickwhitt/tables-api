@@ -9,15 +9,16 @@ from sqlalchemy.orm import Session, sessionmaker
 from tables.config import Settings
 from tables.domain.common import SeasonType
 from tables.domain.football import FootballGame
-from tables.nflverse.client import SCHEDULES, TEAMS, NflverseClient, pbp_asset
+from tables.nflverse.client import PLAYERS, SCHEDULES, TEAMS, NflverseClient, pbp_asset
 from tables.nflverse.files import read_rows
 from tables.nflverse.mapping import (
     GameNotFinalError,
     GameUnavailableError,
     build_game,
+    credited_players,
     season_type_of,
 )
-from tables.nflverse.models import PlayRow, ScheduleRow, TeamRow
+from tables.nflverse.models import PlayerRow, PlayRow, ScheduleRow, TeamRow
 from tables.store.cache import RawCache
 from tables.store.db import create_db_engine
 from tables.store.repo import save_football_game
@@ -82,9 +83,10 @@ class Ingestor:
             by_season[row.season].append(row)
         for season, rows in sorted(by_season.items()):
             plays = _plays_by_game(await self._download(pbp_asset(season), report), rows)
+            players = _player_rows(await self._download(PLAYERS, report), plays, rows)
             for row in rows:
                 try:
-                    fg = build_game(row, teams, plays.get(row.game_id, []))
+                    fg = build_game(row, teams, plays.get(row.game_id, []), players)
                 except GameUnavailableError:
                     report.unavailable.append(row.game_id)
                     continue
@@ -130,7 +132,7 @@ def ingested_game_ids(cache: RawCache) -> list[str]:
 def rebuild_from_cache(cache: RawCache, sessions: sessionmaker[Session]) -> int:
     """Reloads every previously ingested game from cached files. No network."""
     game_ids = set(ingested_game_ids(cache))
-    schedules, teams = cache.read(SCHEDULES), cache.read(TEAMS)
+    schedules, teams, player_data = cache.read(SCHEDULES), cache.read(TEAMS), cache.read(PLAYERS)
     if not game_ids or schedules is None or teams is None:
         return 0
     schedule = {r.game_id: r for r in read_rows(schedules, ScheduleRow) if r.game_id in game_ids}
@@ -145,9 +147,10 @@ def rebuild_from_cache(cache: RawCache, sessions: sessionmaker[Session]) -> int:
         if data is None:
             continue
         plays = _plays_by_game(data, rows)
+        players = _player_rows(player_data, plays, rows) if player_data else {}
         for row in rows:
             try:
-                fg = build_game(row, team_rows, plays.get(row.game_id, []))
+                fg = build_game(row, team_rows, plays.get(row.game_id, []), players)
             except (GameNotFinalError, GameUnavailableError):
                 continue
             with sessions.begin() as session:
@@ -162,6 +165,20 @@ def _plays_by_game(data: bytes, rows: list[ScheduleRow]) -> dict[str, list[PlayR
     for play in read_rows(data, PlayRow, keep=lambda r: r["game_id"] in wanted):
         plays[play.game_id].append(play)
     return plays
+
+
+def _player_rows(
+    data: bytes, plays: dict[str, list[PlayRow]], schedule: list[ScheduleRow]
+) -> dict[str, PlayerRow]:
+    wanted = {gsis_id for s in schedule for gsis_id in (s.home_qb_id, s.away_qb_id) if gsis_id}
+    wanted |= {
+        gsis_id
+        for game_plays in plays.values()
+        for p in game_plays
+        for gsis_id, _ in credited_players(p)
+    }
+    rows = read_rows(data, PlayerRow, keep=lambda r: r["gsis_id"] in wanted)
+    return {r.gsis_id: r for r in rows}
 
 
 @asynccontextmanager

@@ -8,6 +8,7 @@ from tables.api.resources import (
     FIELDS,
     FOOTBALL_PLAYS,
     GAMES,
+    PLAYERS,
     TEAMS,
     DriveListDocument,
     FootballPlayListDocument,
@@ -18,9 +19,10 @@ from tables.api.resources import (
     drive_resource,
     football_play_resource,
     game_resource,
+    player_resource,
     team_resource,
 )
-from tables.domain.common import Game, make_team_id
+from tables.domain.common import Game, make_player_id, make_team_id
 from tables.jsonapi.document import JsonApiResponse
 from tables.jsonapi.errors import JsonApiError
 from tables.jsonapi.query import Fieldsets, Page, fieldsets_param, include_param, page_param
@@ -31,14 +33,20 @@ SeasonPath = Path(description="Season year, e.g. 2026")
 WeekPath = Path(description="Week number; postseason weeks continue the count (19-22)")
 TeamPath = Path(description="Either team's abbreviation, e.g. phi")
 
-list_include = include_param("homeTeam", "awayTeam")
-list_fields = fieldsets_param({GAMES: FIELDS[GAMES], TEAMS: FIELDS[TEAMS]})
+GAME_INCLUDES = ("homeTeam", "awayTeam", "homeQuarterback", "awayQuarterback")
+list_include = include_param(*GAME_INCLUDES)
+list_fields = fieldsets_param({t: FIELDS[t] for t in (GAMES, TEAMS, PLAYERS)})
 
 
-def _included_teams(session: Session, games: list[Game], include: set[str], url: Urls) -> list:
-    ids = {g.home_team_id for g in games if "homeTeam" in include}
-    ids |= {g.away_team_id for g in games if "awayTeam" in include}
-    return [team_resource(t, url) for t in repo.get_teams(session, ids)] if ids else []
+def _included(session: Session, games: list[Game], include: set[str], url: Urls) -> list:
+    team_ids = {g.home_team_id for g in games if "homeTeam" in include}
+    team_ids |= {g.away_team_id for g in games if "awayTeam" in include}
+    player_ids = {g.home_quarterback_id for g in games if "homeQuarterback" in include}
+    player_ids |= {g.away_quarterback_id for g in games if "awayQuarterback" in include}
+    player_ids.discard(None)
+    teams = repo.get_teams(session, team_ids) if team_ids else []
+    players = repo.get_players(session, player_ids) if player_ids else []
+    return [team_resource(t, url) for t in teams] + [player_resource(p, url) for p in players]
 
 
 def games_response(
@@ -63,7 +71,7 @@ def games_response(
     url = Urls(request)
     document = GameListDocument(
         data=[game_resource(g, url) for g in games],
-        included=_included_teams(session, games, include, url) if include else None,
+        included=_included(session, games, include, url) if include else None,
         links=page.links(request, total),
         meta={"total": total},
     )
@@ -148,15 +156,15 @@ def router(league: League) -> APIRouter:
         week: int = WeekPath,
         team: str = TeamPath,
         session: Session = Depends(get_session),
-        include: set[str] = Depends(include_param("homeTeam", "awayTeam", "drives", "plays")),
+        include: set[str] = Depends(include_param(*GAME_INCLUDES, "drives", "plays")),
         fields: Fieldsets = Depends(
-            fieldsets_param({t: FIELDS[t] for t in (GAMES, TEAMS, DRIVES, FOOTBALL_PLAYS)})
+            fieldsets_param({t: FIELDS[t] for t in (GAMES, TEAMS, PLAYERS, DRIVES, FOOTBALL_PLAYS)})
         ),
     ) -> JsonApiResponse:
         game = require_game(session, season, week, team)
         url = Urls(request)
         game_url = url.game(game)
-        included: list[IncludedResource] = list(_included_teams(session, [game], include, url))
+        included: list[IncludedResource] = list(_included(session, [game], include, url))
 
         drive_ids = play_ids = None
         if "drives" in include:
@@ -211,13 +219,39 @@ def router(league: League) -> APIRouter:
         session: Session = Depends(get_session),
         period: int | None = Query(None, alias="filter[period]", ge=1),
         drive: str | None = Query(None, alias="filter[drive]", description="Drive id"),
-        fields: Fieldsets = Depends(fieldsets_param({FOOTBALL_PLAYS: FIELDS[FOOTBALL_PLAYS]})),
+        player: str | None = Query(
+            None,
+            alias="filter[player]",
+            description="Plays the player was credited on as passer, rusher, receiver, kicker or "
+            "returner; e.g. 00-0023459",
+        ),
+        include: set[str] = Depends(
+            include_param("passer", "rusher", "receiver", "kicker", "returner")
+        ),
+        fields: Fieldsets = Depends(
+            fieldsets_param({t: FIELDS[t] for t in (FOOTBALL_PLAYS, PLAYERS)})
+        ),
     ) -> JsonApiResponse:
         game = require_game(session, season, week, team)
         url = Urls(request)
-        plays = repo.get_plays(session, game.id, period=period, drive_id=drive)
+        plays = repo.get_plays(
+            session,
+            game.id,
+            period=period,
+            drive_id=drive,
+            player_id=make_player_id(league, player) if player else None,
+        )
+        ids = {p.passer_id for p in plays if "passer" in include}
+        ids |= {p.rusher_id for p in plays if "rusher" in include}
+        ids |= {p.receiver_id for p in plays if "receiver" in include}
+        ids |= {p.kicker_id for p in plays if "kicker" in include}
+        ids |= {p.returner_id for p in plays if "returner" in include}
+        ids.discard(None)
         document = FootballPlayListDocument(
             data=[football_play_resource(p, url.game(game), url) for p in plays],
+            included=[player_resource(pl, url) for pl in repo.get_players(session, ids)]
+            if include
+            else None,
             links={"self": str(request.url)},
             meta={"total": len(plays)},
         )

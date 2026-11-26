@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy.orm import sessionmaker
 
-from tables.api.routes import games, teams
+from tables.api.routes import games, players, teams
 from tables.config import Settings, get_settings
 from tables.jsonapi.document import JsonApiResponse
 from tables.jsonapi.errors import install_error_handlers
@@ -39,4 +39,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     for league in League:
         app.include_router(teams.router(league))
         app.include_router(games.router(league))
+        app.include_router(players.router(league))
     return app

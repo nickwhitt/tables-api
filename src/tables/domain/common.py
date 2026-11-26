@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -33,6 +33,16 @@ def split_team_id(team_id: str) -> tuple[League, str]:
     return League(league), abbreviation
 
 
+def make_player_id(league: League, gsis_id: str) -> str:
+    return f"{league}-{gsis_id.lower()}"
+
+
+def split_player_id(player_id: str) -> tuple[League, str]:
+    """`"nfl-00-0023459"` -> `(League.NFL, "00-0023459")`"""
+    league, _, gsis_id = player_id.partition("-")
+    return League(league), gsis_id
+
+
 class TeamAttributes(DomainModel):
     league: League
     abbreviation: str
@@ -55,6 +65,24 @@ class Team(TeamAttributes):
     id: str
 
 
+class PlayerAttributes(DomainModel):
+    league: League
+    display_name: str
+    first_name: str | None
+    last_name: str | None
+    position: str | None
+    birth_date: date | None
+    height: int | None = Field(description="Inches")
+    weight: int | None = Field(description="Pounds")
+    college: str | None
+    headshot_url: str | None
+    rookie_season: int | None
+
+
+class Player(PlayerAttributes):
+    id: str
+
+
 class GameAttributes(DomainModel):
     league: League
     season: int
@@ -73,8 +101,6 @@ class GameAttributes(DomainModel):
     referee: str | None
     home_coach: str | None
     away_coach: str | None
-    home_quarterback: str | None = Field(description="Starting quarterback")
-    away_quarterback: str | None = Field(description="Starting quarterback")
     home_rest_days: int | None = Field(description="Days since the home team's previous game")
     away_rest_days: int | None = Field(description="Days since the away team's previous game")
     division_game: bool
@@ -95,3 +121,5 @@ class Game(GameAttributes):
     id: str
     home_team_id: str
     away_team_id: str
+    home_quarterback_id: str | None  # starting quarterback
+    away_quarterback_id: str | None

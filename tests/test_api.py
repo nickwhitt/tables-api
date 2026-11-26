@@ -84,11 +84,89 @@ def test_list_plays_filtered(client: TestClient) -> None:
     assert plays[0]["relationships"]["game"]["links"]["related"].endswith(GAME_URL)
 
 
+def test_play_players(client: TestClient) -> None:
+    plays = client.get(f"{GAME_URL}/plays", params={"include": "passer,receiver"}).json()
+    by_id = {p["id"]: p for p in plays["data"]}
+    included = {p["id"]: p for p in plays["included"]}
+    rels = next(
+        p["relationships"]
+        for p in by_id.values()
+        if p["relationships"]["receiver"]["data"] and p["relationships"]["passer"]["data"]
+    )
+    passer = included[rels["passer"]["data"]["id"]]
+    assert passer["type"] == "players"
+    assert passer["links"]["self"].endswith("/nfl/players/" + passer["id"].removeprefix("nfl-"))
+    assert passer["attributes"]["position"] == "QB"
+    assert "nfl-00-0037746" not in included  # only ever a rusher
+    assert all("data" in p["relationships"]["rusher"] for p in by_id.values())
+
+
+def test_player(client: TestClient) -> None:
+    for gsis in ("00-0023459", "00-0023459".upper()):
+        player = client.get(f"/nfl/players/{gsis}").json()["data"]
+        assert (player["type"], player["id"]) == ("players", "nfl-00-0023459")
+        assert player["attributes"]["displayName"] == "Aaron Rodgers"
+        assert player["attributes"]["height"] == 74
+        assert player["links"]["self"].endswith("/nfl/players/00-0023459")
+    fallback = client.get("/nfl/players/00-0038558").json()["data"]["attributes"]
+    assert fallback["displayName"] == "D.Washington" and fallback["position"] is None
+    _error(client.get("/nfl/players/00-0033873"), 404)
+
+
+def test_plays_filtered_by_player(client: TestClient) -> None:
+    plays = client.get(f"{GAME_URL}/plays", params={"filter[player]": "00-0037746"}).json()["data"]
+    assert len(plays) == 9 + sum(1 for p in plays if p["relationships"]["returner"]["data"])
+    assert all(
+        "nfl-00-0037746"
+        in {(p["relationships"][r]["data"] or {}).get("id") for r in ("rusher", "returner")}
+        for p in plays
+    )
+    both = client.get(f"{GAME_URL}/plays", params={"filter[player]": "00-0037228"}).json()["data"]
+    roles = {
+        r
+        for p in both
+        for r in ("passer", "rusher", "receiver")
+        if (p["relationships"][r]["data"] or {}).get("id") == "nfl-00-0037228"
+    }
+    assert roles == {"rusher", "receiver"}
+    assert client.get(f"{GAME_URL}/plays", params={"filter[player]": "nope"}).json()["data"] == []
+
+
+def test_kicker_and_returner(client: TestClient) -> None:
+    plays = client.get(f"{GAME_URL}/plays", params={"include": "kicker,returner"}).json()
+    included = {p["id"]: p["attributes"] for p in plays["included"]}
+    by_type: dict[str, list[dict]] = {}
+    for p in plays["data"]:
+        by_type.setdefault(p["attributes"]["playType"], []).append(p["relationships"])
+    for play_type in ("kick_off", "field_goal", "xp_kick", "punt"):
+        assert all(r["kicker"]["data"] for r in by_type[play_type]), play_type
+    returns = [r for rels in by_type.values() for r in rels if r["returner"]["data"]]
+    assert returns
+    assert all(r["returner"]["data"]["id"] in included for r in returns)
+    assert all(r["kicker"]["data"] is None for r in by_type["pass"])
+    kicker = by_type["kick_off"][0]["kicker"]["data"]["id"]
+    assert included[kicker]["position"] in {"K", "P"}
+
+
 def test_drive_plays_link(client: TestClient) -> None:
     drive = client.get(f"{GAME_URL}/drives").json()["data"][0]
     related = drive["relationships"]["plays"]["links"]["related"]
     plays = client.get(related).json()["data"]
     assert plays and all(p["relationships"]["drive"]["data"]["id"] == drive["id"] for p in plays)
+
+
+def test_game_quarterbacks(client: TestClient) -> None:
+    game = client.get(GAME_URL, params={"include": "homeQuarterback,awayQuarterback"}).json()
+    attributes = game["data"]["attributes"]
+    assert "homeQuarterback" not in attributes and "awayQuarterback" not in attributes
+    rels = game["data"]["relationships"]
+    assert rels["homeQuarterback"]["data"] == {"type": "players", "id": "nfl-00-0023459"}
+    assert rels["awayQuarterback"]["links"]["related"].endswith("/nfl/players/00-0033662")
+    names = {p["id"]: p["attributes"]["displayName"] for p in game["included"]}
+    assert names == {"nfl-00-0023459": "Aaron Rodgers", "nfl-00-0033662": "Cooper Rush"}
+
+    body = client.get("/nfl/games/2026/1", params={"include": "awayQuarterback"}).json()
+    assert [p["id"] for p in body["included"]] == ["nfl-00-0033662"]
 
 
 def test_game_lists_narrow_by_path(client: TestClient) -> None:
@@ -157,6 +235,7 @@ def test_openapi_schema(client: TestClient) -> None:
     expected = {
         "/nfl/teams",
         "/nfl/teams/{team}",
+        "/nfl/players/{player}",
         "/nfl/games/latest",
         "/nfl/games/{season}",
         "/nfl/games/{season}/{week}",

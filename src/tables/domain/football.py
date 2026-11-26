@@ -2,7 +2,7 @@ from dataclasses import dataclass
 
 from pydantic import Field
 
-from tables.domain.common import DomainModel, Game, Team
+from tables.domain.common import DomainModel, Game, Player, Team
 
 
 class DriveAttributes(DomainModel):
@@ -155,6 +155,11 @@ class FootballPlay(FootballPlayAttributes):
     game_id: str
     drive_id: str | None
     penalty_team_id: str | None
+    passer_id: str | None
+    rusher_id: str | None
+    receiver_id: str | None
+    kicker_id: str | None  # kicks, punts, field goals and extra points
+    returner_id: str | None  # kickoff and punt returns
     possession_team_id: str | None  # receiving team on kickoffs
 
 
@@ -162,5 +167,6 @@ class FootballPlay(FootballPlayAttributes):
 class FootballGame:
     game: Game
     teams: list[Team]
+    players: list[Player]
     drives: list[Drive]
     plays: list[FootballPlay]

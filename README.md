@@ -28,6 +28,8 @@ GET /nfl/games/2026/1                         # a week's games
 GET /nfl/games/2026/1/phi                     # one game, by either team
 GET /nfl/games/2026/1/phi?include=drives,plays&fields[footballPlays]=clock,position,text
 GET /nfl/games/2026/1/phi/plays?filter[period]=4
+GET /nfl/games/2026/1/phi/plays?filter[player]=00-0023459&include=passer
+GET /nfl/players/00-0023459
 ```
 
 ## How it works

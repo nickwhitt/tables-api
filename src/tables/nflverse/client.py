@@ -7,6 +7,7 @@ from tables.config import Settings
 
 SCHEDULES = "schedules/games.csv.gz"
 TEAMS = "teams/teams_colors_logos.csv.gz"
+PLAYERS = "players/players.csv.gz"
 
 
 def pbp_asset(season: int) -> str:

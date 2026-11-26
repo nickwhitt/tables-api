@@ -5,7 +5,7 @@ from sqlalchemy.orm import sessionmaker
 from tables.config import Settings
 from tables.domain.common import SeasonType
 from tables.ingest import ingested_game_ids, open_ingestor, rebuild_from_cache
-from tables.nflverse.client import SCHEDULES, TEAMS, NflverseClient, pbp_asset
+from tables.nflverse.client import PLAYERS, SCHEDULES, TEAMS, NflverseClient, pbp_asset
 from tables.store.cache import RawCache
 from tables.store.db import FootballPlayRow, create_db_engine, reset_db
 
@@ -48,7 +48,7 @@ async def test_ingest_week(settings: Settings) -> None:
 
     assert [fg.game.id for fg in report.ingested] == [GAME_ID]
     assert report.unavailable == [NO_PLAYS_ID]
-    assert sorted(report.downloaded) == sorted([SCHEDULES, TEAMS, pbp_asset(2026)])
+    assert sorted(report.downloaded) == sorted([SCHEDULES, TEAMS, PLAYERS, pbp_asset(2026)])
     assert _play_count(settings) == 175
     assert ingested_game_ids(RawCache(settings.raw_dir)) == [GAME_ID]
 
@@ -60,7 +60,7 @@ async def test_unchanged_files_are_not_downloaded_again(settings: Settings) -> N
         report = await ingestor.ingest_games([GAME_ID])
 
     assert report.downloaded == []
-    assert sorted(report.unchanged) == sorted([SCHEDULES, TEAMS, pbp_asset(2026)])
+    assert sorted(report.unchanged) == sorted([SCHEDULES, TEAMS, PLAYERS, pbp_asset(2026)])
     assert [fg.game.id for fg in report.ingested] == [GAME_ID]
 
 

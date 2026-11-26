@@ -2,10 +2,10 @@ from collections import defaultdict
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
-from tables.domain.common import Game, SeasonType, Team, make_team_id
+from tables.domain.common import Game, Player, SeasonType, Team, make_player_id, make_team_id
 from tables.domain.football import Drive, FootballGame, FootballPlay
 from tables.leagues import League
-from tables.nflverse.models import PlayRow, ScheduleRow, TeamRow
+from tables.nflverse.models import PlayerRow, PlayRow, ScheduleRow, TeamRow
 
 LEAGUE = League.NFL
 EASTERN = ZoneInfo("America/New_York")
@@ -20,7 +20,10 @@ class GameUnavailableError(Exception):
 
 
 def build_game(
-    schedule: ScheduleRow, teams: dict[str, TeamRow], plays: list[PlayRow]
+    schedule: ScheduleRow,
+    teams: dict[str, TeamRow],
+    plays: list[PlayRow],
+    players: dict[str, PlayerRow] | None = None,
 ) -> FootballGame:
     if schedule.home_score is None or schedule.away_score is None:
         raise GameNotFinalError(f"{schedule.game_id} is not final")
@@ -46,8 +49,6 @@ def build_game(
         referee=schedule.referee,
         home_coach=schedule.home_coach,
         away_coach=schedule.away_coach,
-        home_quarterback=schedule.home_qb_name,
-        away_quarterback=schedule.away_qb_name,
         home_rest_days=schedule.home_rest,
         away_rest_days=schedule.away_rest,
         division_game=schedule.div_game,
@@ -61,6 +62,8 @@ def build_game(
         under_odds=schedule.under_odds,
         home_team_id=make_team_id(LEAGUE, schedule.home_team),
         away_team_id=make_team_id(LEAGUE, schedule.away_team),
+        home_quarterback_id=_player_id(schedule.home_qb_id),
+        away_quarterback_id=_player_id(schedule.away_qb_id),
     )
     abbreviations = (schedule.home_team, schedule.away_team)
     team_models = [_team(abbr, teams.get(abbr)) for abbr in abbreviations]
@@ -73,7 +76,15 @@ def build_game(
     drives = [_drive(game.id, number, rows) for number, rows in sorted(by_drive.items())]
     football_plays = [_play(game.id, sequence, p) for sequence, p in enumerate(ordered, start=1)]
 
-    return FootballGame(game=game, teams=team_models, drives=drives, plays=football_plays)
+    player_models = _players(schedule, ordered, players or {})
+
+    return FootballGame(
+        game=game,
+        teams=team_models,
+        players=player_models,
+        drives=drives,
+        plays=football_plays,
+    )
 
 
 def season_type_of(schedule: ScheduleRow) -> SeasonType:
@@ -122,6 +133,65 @@ def _team(abbreviation: str, row: TeamRow | None) -> Team:
         squared_logo_url=row.team_logo_squared,
         wordmark_url=row.team_wordmark,
         conference_logo_url=row.team_conference_logo,
+    )
+
+
+def _players(
+    schedule: ScheduleRow, plays: list[PlayRow], rows: dict[str, PlayerRow]
+) -> list[Player]:
+    """Starting quarterbacks and players credited on a play. Ids missing from the players
+    file keep the name the schedule or play gave."""
+    names: dict[str, str | None] = {}
+    for gsis_id, name in (
+        (schedule.home_qb_id, schedule.home_qb_name),
+        (schedule.away_qb_id, schedule.away_qb_name),
+    ):
+        if gsis_id:
+            names.setdefault(gsis_id, name)
+    for p in plays:
+        for gsis_id, name in credited_players(p):
+            names.setdefault(gsis_id, name)
+    return [_player(gsis_id, rows.get(gsis_id), name) for gsis_id, name in sorted(names.items())]
+
+
+def credited_players(p: PlayRow) -> list[tuple[str, str | None]]:
+    """(gsis id, name) of every player a play links to."""
+    pairs = (
+        (p.passer_player_id, p.passer_player_name),
+        (p.rusher_player_id, p.rusher_player_name),
+        (p.receiver_player_id, p.receiver_player_name),
+        *_kicker(p),
+        *_returner(p),
+    )
+    return [(gsis_id, name) for gsis_id, name in pairs if gsis_id]
+
+
+def _kicker(p: PlayRow) -> tuple[tuple[str | None, str | None]]:
+    if p.kicker_player_id:
+        return ((p.kicker_player_id, p.kicker_player_name),)
+    return ((p.punter_player_id, p.punter_player_name),)
+
+
+def _returner(p: PlayRow) -> tuple[tuple[str | None, str | None]]:
+    if p.kickoff_returner_player_id:
+        return ((p.kickoff_returner_player_id, p.kickoff_returner_player_name),)
+    return ((p.punt_returner_player_id, p.punt_returner_player_name),)
+
+
+def _player(gsis_id: str, row: PlayerRow | None, fallback_name: str | None) -> Player:
+    return Player(
+        id=make_player_id(LEAGUE, gsis_id),
+        league=LEAGUE,
+        display_name=row.display_name if row else fallback_name or gsis_id,
+        first_name=row.first_name if row else None,
+        last_name=row.last_name if row else None,
+        position=row.position if row else None,
+        birth_date=row.birth_date if row else None,
+        height=row.height if row else None,
+        weight=row.weight if row else None,
+        college=row.college_name if row else None,
+        headshot_url=row.headshot if row else None,
+        rookie_season=row.rookie_season if row else None,
     )
 
 
@@ -206,6 +276,11 @@ def _play(game_id: str, sequence: int, p: PlayRow) -> FootballPlay:
         penalty_type=p.penalty_type,
         penalty_yards=p.penalty_yards,
         penalty_team_id=make_team_id(LEAGUE, p.penalty_team) if p.penalty_team else None,
+        passer_id=_player_id(p.passer_player_id),
+        rusher_id=_player_id(p.rusher_player_id),
+        receiver_id=_player_id(p.receiver_player_id),
+        kicker_id=_player_id(_kicker(p)[0][0]),
+        returner_id=_player_id(_returner(p)[0][0]),
         replay_challenge=p.replay_or_challenge,
         replay_challenge_result=p.replay_or_challenge_result,
         pass_attempt=p.pass_attempt,
@@ -255,6 +330,10 @@ def _play(game_id: str, sequence: int, p: PlayRow) -> FootballPlay:
         pass_rate_over_expected=p.pass_oe,
         success=p.success,
     )
+
+
+def _player_id(gsis_id: str | None) -> str | None:
+    return make_player_id(LEAGUE, gsis_id) if gsis_id else None
 
 
 def _lower(value: str | None) -> str | None:
