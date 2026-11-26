@@ -114,6 +114,17 @@ def test_teams(client: TestClient) -> None:
     assert team["links"]["self"].endswith("/nfl/teams/pit")
 
 
+def test_latest_redirects_to_newest_week(client: TestClient) -> None:
+    response = client.get(
+        "/nfl/games/latest", params={"include": "homeTeam"}, follow_redirects=False
+    )
+    assert response.status_code == 307
+    assert response.headers["location"].endswith("/nfl/games/2026/1?include=homeTeam")
+    assert response.headers["cache-control"] == "no-cache"
+    body = client.get("/nfl/games/latest").json()
+    assert [g["id"] for g in body["data"]] == [GAME_ID]
+
+
 def _error(response, status: int) -> dict:  # type: ignore[no-untyped-def]
     assert response.status_code == status
     assert response.headers["content-type"] == MEDIA_TYPE
@@ -146,6 +157,7 @@ def test_openapi_schema(client: TestClient) -> None:
     expected = {
         "/nfl/teams",
         "/nfl/teams/{team}",
+        "/nfl/games/latest",
         "/nfl/games/{season}",
         "/nfl/games/{season}/{week}",
         "/nfl/games/{season}/{week}/{team}",

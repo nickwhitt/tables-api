@@ -114,6 +114,7 @@ Decided 2026-11-26:
 
 ```
 /{league}/teams[/{team}]
+/{league}/games/latest
 /{league}/games/{season}[/{week}[/{team}[/drives|/plays]]]
 ```
 
@@ -128,7 +129,11 @@ Decided 2026-11-26:
   no season-type segment is needed.
 - Game lists always start at a season. Unfiltered `/{league}/games` and the team game
   lists (`/{league}/teams/{team}/games[/{season}]`) were removed as unbounded or
-  redundant for a weekly recap. Finding the latest season and week is left for later.
+  redundant for a weekly recap.
+- `/{league}/games/latest` redirects (307, `no-cache`, query string kept) to the newest
+  week with any stored game, so clients need not know the season or week. It is registered
+  before `/{season}`. Redirecting keeps one canonical `self` URL per list. With no stored
+  games it is a 404. Listing past seasons is not built.
 - Either team finds the game (`repo.find_game` matches home or away), and the abbreviation
   is case-insensitive. The canonical `self` link always uses the home team, so there is
   one URL per game. A 404 for the away team was rejected as surprising.

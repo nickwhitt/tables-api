@@ -57,6 +57,17 @@ def list_games(
     return [Game.model_validate(r) for r in rows], total
 
 
+def latest_week(session: Session, *, league: League) -> tuple[int, int] | None:
+    """(season, week) of the newest stored game."""
+    row = session.execute(
+        select(GameRow.season, GameRow.week)
+        .where(GameRow.league == league)
+        .order_by(GameRow.season.desc(), GameRow.week.desc())
+        .limit(1)
+    ).first()
+    return (row.season, row.week) if row else None
+
+
 def find_game(
     session: Session, *, league: League, season: int, week: int, team_id: str
 ) -> Game | None:

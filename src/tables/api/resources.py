@@ -17,6 +17,7 @@ from tables.jsonapi.document import (
     Resource,
     ResourceIdentifier,
 )
+from tables.leagues import League
 
 TEAMS = "teams"
 GAMES = "games"
@@ -106,6 +107,9 @@ class Urls:
     def team(self, team_id: str) -> str:
         league, abbreviation = split_team_id(team_id)
         return f"{self.base}/{league}/teams/{abbreviation}"
+
+    def week(self, league: League, season: int, week: int) -> str:
+        return f"{self.base}/{league}/games/{season}/{week}"
 
     def game(self, game: Game) -> str:
         _, home = split_team_id(game.home_team_id)

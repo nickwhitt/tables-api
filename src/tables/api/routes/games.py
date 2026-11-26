@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, Path, Query, Request
 from sqlalchemy.orm import Session
+from starlette.responses import RedirectResponse
 
 from tables.api.deps import ERROR_RESPONSES, get_session, render
 from tables.api.resources import (
@@ -83,6 +84,22 @@ def router(league: League) -> APIRouter:
                 f"No {league} game for '{team}' in {season} week {week}.",
             )
         return game
+
+    @api.get(
+        "/latest",
+        status_code=307,
+        response_class=RedirectResponse,
+        responses={307: {"description": "Redirects to the newest week with games"}},
+        summary="The newest week's games",
+    )
+    def latest(request: Request, session: Session = Depends(get_session)) -> RedirectResponse:
+        newest = repo.latest_week(session, league=league)
+        if newest is None:
+            raise JsonApiError(404, "No games", f"No {league} games are available.")
+        target = Urls(request).week(league, *newest)
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return RedirectResponse(target, status_code=307, headers={"Cache-Control": "no-cache"})
 
     @api.get("/{season}", response_model=GameListDocument, summary="A season's games")
     def list_season(
