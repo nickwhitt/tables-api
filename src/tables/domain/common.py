@@ -21,11 +21,10 @@ class SeasonType(StrEnum):
     PRESEASON = "preseason"
     REGULAR = "regular"
     POSTSEASON = "postseason"
-    OFFSEASON = "offseason"
 
 
-def make_team_id(league: League, source_id: str) -> str:
-    return f"{league}-{source_id}"
+def make_team_id(league: League, abbreviation: str) -> str:
+    return f"{league}-{abbreviation.lower()}"
 
 
 class TeamAttributes(DomainModel):
@@ -34,6 +33,8 @@ class TeamAttributes(DomainModel):
     display_name: str
     location: str | None
     name: str | None
+    conference: str | None
+    division: str | None
     color: str | None = Field(description='Hex RGB without "#", e.g. "a71930"')
 
 
@@ -45,7 +46,7 @@ class GameAttributes(DomainModel):
     league: League
     season: int
     season_type: SeasonType
-    week: int | None
+    week: int
     start_time: datetime
     status_detail: str = Field(description='"Final" or "Final/OT"')
     home_score: int

@@ -1,35 +1,32 @@
-import gzip
-import json
 from pathlib import Path
-from typing import Any
-
-from tables.leagues import League
-
-SUFFIX = ".json.gz"
 
 
 class RawCache:
+    """Downloaded files stored as-is under `root`, each with its HTTP ETag."""
+
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def read(self, league: League, kind: str, key: str) -> dict[str, Any] | None:
-        path = self._path(league, kind, key)
+    def read(self, name: str) -> bytes | None:
+        path = self.root / name
+        return path.read_bytes() if path.exists() else None
+
+    def etag(self, name: str) -> str | None:
+        path = self._etag_path(name)
         if not path.exists():
             return None
-        with gzip.open(path, "rt", encoding="utf-8") as f:
-            return json.load(f)
+        return path.read_text().strip() or None
 
-    def write(self, league: League, kind: str, key: str, payload: dict[str, Any]) -> None:
-        path = self._path(league, kind, key)
+    def write(self, name: str, data: bytes, etag: str | None) -> None:
+        path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_name(path.name + ".tmp")
-        with gzip.open(tmp, "wt", encoding="utf-8") as f:
-            json.dump(payload, f)
+        tmp.write_bytes(data)
         tmp.replace(path)  # atomic
+        self._etag_path(name).write_text(etag or "")
 
-    def keys(self, league: League, kind: str) -> list[str]:
-        directory = self.root / league / kind
-        return sorted(p.name.removesuffix(SUFFIX) for p in directory.glob(f"*{SUFFIX}"))
+    def names(self, pattern: str) -> list[str]:
+        return sorted(str(p.relative_to(self.root)) for p in self.root.glob(pattern))
 
-    def _path(self, league: League, kind: str, key: str) -> Path:
-        return self.root / league / kind / f"{key}{SUFFIX}"
+    def _etag_path(self, name: str) -> Path:
+        return self.root / f"{name}.etag"

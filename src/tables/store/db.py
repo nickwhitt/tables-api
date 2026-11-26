@@ -32,6 +32,8 @@ class TeamRow(Base):
     display_name: Mapped[str]
     location: Mapped[str | None]
     name: Mapped[str | None]
+    conference: Mapped[str | None]
+    division: Mapped[str | None]
     color: Mapped[str | None]
 
 
@@ -43,7 +45,7 @@ class GameRow(Base):
     league: Mapped[str]
     season: Mapped[int]
     season_type: Mapped[str]
-    week: Mapped[int | None]
+    week: Mapped[int]
     start_time: Mapped[datetime] = mapped_column(UTCDateTime)
     status_detail: Mapped[str]
     home_score: Mapped[int]
@@ -60,19 +62,20 @@ class DriveRow(Base):
     game_id: Mapped[str] = mapped_column(ForeignKey("games.id"), index=True)
     team_id: Mapped[str | None] = mapped_column(ForeignKey("teams.id"))
     sequence: Mapped[int]
-    description: Mapped[str | None]
     result: Mapped[str | None]
-    display_result: Mapped[str | None]
     is_score: Mapped[bool]
+    play_count: Mapped[int | None]
+    first_downs: Mapped[int | None]
     yards: Mapped[int | None]
-    offensive_plays: Mapped[int | None]
+    time_of_possession: Mapped[str | None]
     start_period: Mapped[int | None]
     start_clock: Mapped[str | None]
     start_position: Mapped[str | None]
+    start_reason: Mapped[str | None]
     end_period: Mapped[int | None]
     end_clock: Mapped[str | None]
     end_position: Mapped[str | None]
-    time_elapsed: Mapped[str | None]
+    end_reason: Mapped[str | None]
 
 
 class FootballPlayRow(Base):
@@ -88,20 +91,17 @@ class FootballPlayRow(Base):
     clock: Mapped[str | None]
     clock_seconds: Mapped[int | None]
     play_type: Mapped[str | None]
-    play_type_id: Mapped[str | None]
     text: Mapped[str]
     down: Mapped[int | None]
     distance: Mapped[int | None]
-    yard_line: Mapped[int | None]
+    position: Mapped[str | None]
     yards_to_endzone: Mapped[int | None]
-    down_distance_text: Mapped[str | None]
     yards: Mapped[int | None]
     scoring_play: Mapped[bool]
     penalty: Mapped[bool]
     turnover: Mapped[bool]
     home_score: Mapped[int]
     away_score: Mapped[int]
-    wallclock: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 def create_db_engine(path: Path) -> Engine:

@@ -8,9 +8,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="TABLES_", env_file=".env", extra="ignore")
 
     data_dir: Path = Path("data")
-    espn_timeout_seconds: float = 10.0
-    # Pause between ESPN requests during bulk ingests.
-    request_delay_seconds: float = 0.5
+    http_timeout_seconds: float = 60.0
     user_agent: str = "tables/0.1 (hobby project)"
 
     @property

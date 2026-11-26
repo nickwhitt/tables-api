@@ -1,8 +1,5 @@
-import gzip
-import json
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,38 +7,58 @@ from sqlalchemy.orm import sessionmaker
 
 from tables.api.app import create_app
 from tables.config import Settings
-from tables.espn.mapping import parse_summary
-from tables.leagues import League
+from tables.domain.football import FootballGame
+from tables.nflverse.client import SCHEDULES, TEAMS, pbp_asset
+from tables.nflverse.files import read_rows
+from tables.nflverse.mapping import build_game
+from tables.nflverse.models import PlayRow, ScheduleRow, TeamRow
 from tables.store.db import create_db_engine
 from tables.store.repo import save_football_game
 
-FIXTURES = Path(__file__).parent / "fixtures"
-GAME_ID = "401872658"  # 2026 week 1: ATL 13 @ PIT 20
+# Trimmed copies of nflverse release files (CC-BY 4.0), laid out by asset path.
+FIXTURES = Path(__file__).parent / "fixtures" / "nflverse"
+GAME_ID = "2026_01_ATL_PIT"  # final: ATL 13 @ PIT 20
+NO_PLAYS_ID = "2026_01_NE_SEA"  # final, but absent from the pbp fixture
+FUTURE_ID = "2026_13_HOU_PIT"  # not played yet
 
 
-@pytest.fixture(scope="session")
-def _summary_payload() -> dict[str, Any]:
-    with gzip.open(FIXTURES / f"nfl-summary-{GAME_ID}.json.gz", "rt", encoding="utf-8") as f:
-        return json.load(f)
+def fixture_bytes(asset: str) -> bytes:
+    return (FIXTURES / asset).read_bytes()
 
 
 @pytest.fixture
-def summary_payload(_summary_payload: dict[str, Any]) -> dict[str, Any]:
-    """A fresh copy per test, so tests can modify it."""
-    return json.loads(json.dumps(_summary_payload))
+def schedule() -> dict[str, ScheduleRow]:
+    return {r.game_id: r for r in read_rows(fixture_bytes(SCHEDULES), ScheduleRow)}
+
+
+@pytest.fixture
+def teams() -> dict[str, TeamRow]:
+    return {r.team_abbr: r for r in read_rows(fixture_bytes(TEAMS), TeamRow)}
+
+
+@pytest.fixture
+def plays() -> list[PlayRow]:
+    return read_rows(fixture_bytes(pbp_asset(2026)), PlayRow)
+
+
+@pytest.fixture
+def football_game(
+    schedule: dict[str, ScheduleRow], teams: dict[str, TeamRow], plays: list[PlayRow]
+) -> FootballGame:
+    return build_game(schedule[GAME_ID], teams, plays)
 
 
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
-    return Settings(_env_file=None, data_dir=tmp_path / "data", request_delay_seconds=0)
+    return Settings(_env_file=None, data_dir=tmp_path / "data")
 
 
 @pytest.fixture
-def client(settings: Settings, summary_payload: dict[str, Any]) -> Iterator[TestClient]:
+def client(settings: Settings, football_game: FootballGame) -> Iterator[TestClient]:
     """API client over a database holding the fixture game."""
     engine = create_db_engine(settings.db_path)
     with sessionmaker(engine).begin() as session:
-        save_football_game(session, parse_summary(League.NFL, summary_payload))
+        save_football_game(session, football_game)
     engine.dispose()
     with TestClient(create_app(settings)) as test_client:
         yield test_client

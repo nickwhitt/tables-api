@@ -1,51 +1,36 @@
-import json
-from collections.abc import Callable
-from typing import Any
-
 import httpx2
-import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import sessionmaker
 
 from tables.config import Settings
 from tables.domain.common import SeasonType
-from tables.espn.client import EspnNotFoundError
-from tables.espn.mapping import GameNotFinalError
-from tables.ingest import SUMMARY, open_ingestor, rebuild_from_cache
-from tables.leagues import League
+from tables.ingest import ingested_game_ids, open_ingestor, rebuild_from_cache
+from tables.nflverse.client import SCHEDULES, TEAMS, NflverseClient, pbp_asset
 from tables.store.cache import RawCache
 from tables.store.db import FootballPlayRow, create_db_engine, reset_db
 
-from .conftest import GAME_ID
+from .conftest import FUTURE_ID, GAME_ID, NO_PLAYS_ID, fixture_bytes
 
-SUMMARY_PATH = "/apis/site/v2/sports/football/nfl/summary"
-SCOREBOARD_PATH = "/apis/site/v2/sports/football/nfl/scoreboard"
-
-
-Route = httpx2.Response | Callable[[httpx2.Request], httpx2.Response]
+PREFIX = "/" + NflverseClient.BASE_URL.split("/", 3)[3] + "/"
 
 
-def _not_final(payload: dict[str, Any]) -> dict[str, Any]:
-    unfinished = json.loads(json.dumps(payload))
-    unfinished["header"]["competitions"][0]["status"]["type"]["completed"] = False
-    return unfinished
+class FakeNflverse:
+    """Serves fixture files by asset path, with ETag / 304 support."""
 
-
-class FakeEspn:
-    """Stands in for ESPN: serves canned responses by URL path, records requests."""
-
-    def __init__(self, routes: dict[str, Route]) -> None:
-        self.routes = routes
+    def __init__(self) -> None:
         self.requests: list[httpx2.Request] = []
         self.transport = httpx2.MockTransport(self._handle)
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
-        route = self.routes.get(request.url.path, httpx2.Response(404))
-        return route(request) if callable(route) else route
+        asset = request.url.path.removeprefix(PREFIX)
+        etag = f'"{asset}-v1"'
+        if request.headers.get("If-None-Match") == etag:
+            return httpx2.Response(304)
+        return httpx2.Response(200, content=fixture_bytes(asset), headers={"ETag": etag})
 
-    def calls(self, path: str) -> list[httpx2.Request]:
-        return [r for r in self.requests if r.url.path == path]
+    def assets(self) -> list[str]:
+        return [r.url.path.removeprefix(PREFIX) for r in self.requests]
 
 
 def _play_count(settings: Settings) -> int:
@@ -56,70 +41,52 @@ def _play_count(settings: Settings) -> int:
     return count or 0
 
 
-async def test_final_game_is_fetched_once(
-    settings: Settings, summary_payload: dict[str, Any]
-) -> None:
-    espn = FakeEspn({SUMMARY_PATH: httpx2.Response(200, json=summary_payload)})
-    async with open_ingestor(settings, espn.transport) as ingestor:
-        first = await ingestor.ingest_game(League.NFL, GAME_ID)
-        second = await ingestor.ingest_game(League.NFL, GAME_ID)
+async def test_ingest_week(settings: Settings) -> None:
+    nflverse = FakeNflverse()
+    async with open_ingestor(settings, nflverse.transport) as ingestor:
+        report = await ingestor.ingest_week(season=2026, week=1, season_type=SeasonType.REGULAR)
 
-    assert first.fetched and not second.fetched
-    assert len(espn.calls(SUMMARY_PATH)) == 1
-    assert espn.calls(SUMMARY_PATH)[0].url.params["event"] == GAME_ID
-    assert RawCache(settings.raw_dir).keys(League.NFL, SUMMARY) == [GAME_ID]
-    assert _play_count(settings) == 189
+    assert [fg.game.id for fg in report.ingested] == [GAME_ID]
+    assert report.unavailable == [NO_PLAYS_ID]
+    assert sorted(report.downloaded) == sorted([SCHEDULES, TEAMS, pbp_asset(2026)])
+    assert _play_count(settings) == 175
+    assert ingested_game_ids(RawCache(settings.raw_dir)) == [GAME_ID]
 
 
-async def test_unfinished_game_is_not_cached_or_saved(
-    settings: Settings, summary_payload: dict[str, Any]
-) -> None:
-    espn = FakeEspn({SUMMARY_PATH: httpx2.Response(200, json=_not_final(summary_payload))})
-    async with open_ingestor(settings, espn.transport) as ingestor:
-        with pytest.raises(GameNotFinalError):
-            await ingestor.ingest_game(League.NFL, GAME_ID)
+async def test_unchanged_files_are_not_downloaded_again(settings: Settings) -> None:
+    nflverse = FakeNflverse()
+    async with open_ingestor(settings, nflverse.transport) as ingestor:
+        await ingestor.ingest_games([GAME_ID])
+        report = await ingestor.ingest_games([GAME_ID])
 
-    assert RawCache(settings.raw_dir).keys(League.NFL, SUMMARY) == []
-    assert _play_count(settings) == 0
+    assert report.downloaded == []
+    assert sorted(report.unchanged) == sorted([SCHEDULES, TEAMS, pbp_asset(2026)])
+    assert [fg.game.id for fg in report.ingested] == [GAME_ID]
+
+
+async def test_unfinished_week_skips_play_download(settings: Settings) -> None:
+    nflverse = FakeNflverse()
+    async with open_ingestor(settings, nflverse.transport) as ingestor:
+        report = await ingestor.ingest_week(season=2026, week=13, season_type=SeasonType.REGULAR)
+
+    assert report.not_final == [FUTURE_ID]
+    assert report.ingested == []
+    assert nflverse.assets() == [SCHEDULES]
+    assert ingested_game_ids(RawCache(settings.raw_dir)) == []
 
 
 async def test_unknown_game(settings: Settings) -> None:
-    espn = FakeEspn({})  # every path 404s
-    async with open_ingestor(settings, espn.transport) as ingestor:
-        with pytest.raises(EspnNotFoundError):
-            await ingestor.ingest_game(League.NFL, "999")
-    assert RawCache(settings.raw_dir).keys(League.NFL, SUMMARY) == []
+    async with open_ingestor(settings, FakeNflverse().transport) as ingestor:
+        report = await ingestor.ingest_games(["1999_01_XXX_YYY"])
+    assert report.unknown == ["1999_01_XXX_YYY"]
 
 
-async def test_ingest_week_skips_unfinished_games(
-    settings: Settings, summary_payload: dict[str, Any]
-) -> None:
-    unfinished_id = "401872999"
+async def test_rebuild_restores_ingested_games_only(settings: Settings) -> None:
+    async with open_ingestor(settings, FakeNflverse().transport) as ingestor:
+        await ingestor.ingest_games([GAME_ID])
 
-    def summary(request: httpx2.Request) -> httpx2.Response:
-        if request.url.params["event"] == unfinished_id:
-            return httpx2.Response(200, json=_not_final(summary_payload))
-        return httpx2.Response(200, json=summary_payload)
-
-    events = {"events": [{"id": GAME_ID}, {"id": unfinished_id}]}
-    espn = FakeEspn({SCOREBOARD_PATH: httpx2.Response(200, json=events), SUMMARY_PATH: summary})
-    async with open_ingestor(settings, espn.transport) as ingestor:
-        result = await ingestor.ingest_week(
-            League.NFL, season=2026, week=1, season_type=SeasonType.REGULAR
-        )
-
-    assert [r.football_game.game.id for r in result.ingested] == [GAME_ID]
-    assert result.not_final == [unfinished_id]
-    assert RawCache(settings.raw_dir).keys(League.NFL, SUMMARY) == [GAME_ID]
-    params = espn.calls(SCOREBOARD_PATH)[0].url.params
-    assert (params["dates"], params["week"], params["seasontype"]) == ("2026", "1", "2")
-
-
-def test_rebuild_from_cache(settings: Settings, summary_payload: dict[str, Any]) -> None:
-    cache = RawCache(settings.raw_dir)
-    cache.write(League.NFL, SUMMARY, GAME_ID, summary_payload)
     engine = create_db_engine(settings.db_path)
     reset_db(engine)
-    assert rebuild_from_cache(cache, sessionmaker(engine), League.NFL) == 1
+    assert rebuild_from_cache(RawCache(settings.raw_dir), sessionmaker(engine)) == 1
     engine.dispose()
-    assert _play_count(settings) == 189
+    assert _play_count(settings) == 175

@@ -17,7 +17,7 @@ def test_get_game(client: TestClient) -> None:
     assert game["attributes"]["homeScore"] == 20
     assert game["attributes"]["seasonType"] == "regular"
     rels = game["relationships"]
-    assert rels["homeTeam"]["data"] == {"type": "teams", "id": "nfl-23"}
+    assert rels["homeTeam"]["data"] == {"type": "teams", "id": "nfl-pit"}
     # To-many linkage is only sent when included; the related link always is.
     assert "data" not in rels["plays"]
     assert rels["plays"]["links"]["related"].endswith(f"/games/{GAME_ID}/plays")
@@ -30,7 +30,7 @@ def test_get_game_with_includes(client: TestClient) -> None:
     by_type: dict[str, int] = {}
     for resource in body["included"]:
         by_type[resource["type"]] = by_type.get(resource["type"], 0) + 1
-    assert by_type == {"teams": 2, "drives": 26, "footballPlays": 189}
+    assert by_type == {"teams": 2, "drives": 26, "footballPlays": 175}
     assert len(body["data"]["relationships"]["drives"]["data"]) == 26
 
 
@@ -77,17 +77,17 @@ def test_list_games_filters_and_pagination(client: TestClient) -> None:
     ).json()
     assert [g["id"] for g in body["data"]] == [GAME_ID]
     assert body["meta"]["total"] == 1
-    assert [t["id"] for t in body["included"]] == ["nfl-23"]
+    assert [t["id"] for t in body["included"]] == ["nfl-pit"]
     assert "next" not in body["links"] and "first" in body["links"]
 
     assert client.get("/games", params={"filter[week]": 2}).json()["data"] == []
-    assert client.get("/games", params={"filter[team]": "nfl-1"}).json()["meta"]["total"] == 1
+    assert client.get("/games", params={"filter[team]": "nfl-atl"}).json()["meta"]["total"] == 1
 
 
 def test_teams(client: TestClient) -> None:
     teams = client.get("/teams").json()["data"]
     assert [t["attributes"]["abbreviation"] for t in teams] == ["ATL", "PIT"]
-    team = client.get("/teams/nfl-23").json()["data"]
+    team = client.get("/teams/nfl-pit").json()["data"]
     assert team["attributes"]["displayName"] == "Pittsburgh Steelers"
 
 

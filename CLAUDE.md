@@ -1,8 +1,8 @@
 # tables
 
-Hobby backend that ingests football play-by-play from ESPN's undocumented JSON API,
-caches it locally, and serves it read-only as JSON:API 1.1. It has no frontend; a
-Nuxt site will consume it. Scope is NFL, with NCAAF and MLB planned.
+Hobby backend that ingests NFL play-by-play from nflverse, caches it locally, and
+serves it read-only as JSON:API 1.1. It has no frontend; a Nuxt site will consume it.
+Scope is NFL, with NCAAF and MLB planned. The site stays private.
 
 The product is "Tuesday Tables": a weekly recap of the plays from the week that just
 finished, loaded each Tuesday after Monday Night Football. The site never deals with
@@ -14,7 +14,7 @@ live or unfinished games. Only completed games are ingested, cached or served.
 uv sync                                           # install deps (Python 3.13, pinned)
 uv run pytest                                     # tests (offline)
 uv run ruff check . && uv run ruff format .       # lint + format
-uv run tables ingest <game_id>...                 # fetch + load games
+uv run tables ingest <game_id>...                 # load games, e.g. 2026_01_ATL_PIT
 uv run tables ingest-week --season 2026 --week 1
 uv run tables rebuild                             # rebuild SQLite from raw cache
 uv run tables serve --reload                      # API on :8000, Swagger at /docs
@@ -27,11 +27,12 @@ uv run tables serve --reload                      # API on :8000, Swagger at /do
 - Explain an API attribute's meaning with `Field(description=...)` on the domain
   `*Attributes` models, not with a comment, so it shows up in OpenAPI, Swagger and the
   generated Nuxt types.
-- The same rule applies to config files (`.gitignore`, `pyproject.toml`): no comments
-  that explain reasons.
+- The same rule applies to config files (`.gitignore`, `pyproject.toml`) and the README:
+  no comments or text that explain reasons or plans.
 - Ruff ignores `B008` because FastAPI's `Depends()`/`Query()` argument defaults are
   idiomatic.
-- The user does all git commits. Don't commit.
+- The user does all git commits and staging. Don't commit, and don't stage (no `git add`
+  or `git rm`).
 - Use `uv` for everything (`uv add`, `uv run`). There is no pip, pipenv or Poetry.
 - If you run `python -I` or `-E`, also pass `-B`. Otherwise Python writes `__pycache__`,
   because those flags ignore the user's `PYTHONDONTWRITEBYTECODE`.
@@ -39,28 +40,35 @@ uv run tables serve --reload                      # API on :8000, Swagger at /do
 ## Architecture
 
 ```
-ESPN JSON -> espn/models.py -> espn/mapping.py -> domain/ -> store/ (SQLite) -> api/ (JSON:API)
-                 |
-          data/raw/{league}/{kind}/{id}.json.gz
+nflverse release files -> nflverse/ (models, files, mapping) -> domain/ -> store/ (SQLite) -> api/
+          |
+   data/raw/{release}/{file}  (+ .etag), data/raw/ingested.txt
 ```
 
 ### Data source
-- ESPN endpoints (site.api.espn.com/apis/site/v2/sports/{sport}/{league}/...):
-  - `summary?event={id}`: one call returns a whole game, with play-by-play under
-    `drives.previous[].plays[]`.
-  - `scoreboard?dates={season}&week={n}&seasontype={n}`: finds the game ids in a week.
-- `sports.core.api.espn.com/.../plays` has richer per-play participants, but it
-  isn't used yet.
-- We write our own models instead of depending on community specs such as
-  `aaronweldy/espn-openapi`, because those go stale. Use them only as a reference.
+- nflverse-data GitHub releases (github.com/nflverse/nflverse-data/releases/download/...):
+  - `pbp/play_by_play_{season}.csv.gz`: every play of the season (~11 MB, ~370 columns).
+  - `schedules/games.csv.gz`: every game since 1999, with scores once final.
+  - `teams/teams_colors_logos.csv.gz`: names, conferences, divisions, colors.
+- Why nflverse, decided 2026-11-26:
+  - It's CC BY 4.0. ESPN's Terms of Use prohibit automated extraction into a database
+    and redistribution, even non-commercially.
+  - NFL.com's API (`api.nfl.com`) needs auth tokens, and its old public feed is gone.
+  - Bulk season files suit a weekly job better than per-game API calls.
+  - Its game ids are already built from facts.
+  - It has structured player columns and advanced stats (EPA, win probability). These
+    aren't used yet.
+- The pbp file is rebuilt daily at about 05:03 ET, so Tuesday's file should include
+  Monday Night Football. Confirm this on a real Tuesday before relying on it.
+- The ESPN adapter it replaced is in git history, in the commit before the switch. ESPN
+  covers NCAAF and MLB in one format, so it may be worth reviving for those leagues.
 
 ### Layers
-- **`espn/models.py`**: upstream models with `extra="ignore"`, covering only the fields
-  we use. New ESPN fields can't break parsing. A `ValidationError` there is the
-  early warning that ESPN changed something we rely on.
-- **`espn/mapping.py`**: the only module that knows both ESPN's shapes and ours. ESPN
-  quirks are cleaned up here: down 0 or -1 becomes None, and `yardsToEndzone` 0 becomes None.
-- **`domain/`**: our vocabulary, with nothing ESPN-specific in it. Each entity is split into
+- **`nflverse/models.py`**: row models with `extra="ignore"`. Blank CSV cells become None.
+  `files.read_rows` parses only the columns a model declares, with an optional row filter.
+  A `ValidationError` there means nflverse changed a column we rely on.
+- **`nflverse/mapping.py`**: the only module that knows both nflverse's shapes and ours.
+- **`domain/`**: our vocabulary, with nothing source-specific in it. Each entity is split into
   `XAttributes` (public fields, reused as the JSON:API `attributes`) and `X` (adds
   the id and foreign keys, which become `id`/`relationships`). Python fields are
   snake_case. Output is camelCase, which JSON:API 1.1 recommends and Nuxt expects.
@@ -71,21 +79,33 @@ ESPN JSON -> espn/models.py -> espn/mapping.py -> domain/ -> store/ (SQLite) -> 
   knows nothing about games. **`api/`**: the concrete resource types and routes.
 
 ### Caching and ingestion
-- The raw ESPN responses on disk are the source of truth. SQLite is disposable and
-  rebuilt with `tables rebuild`, so there are no migrations (no Alembic). After a model
-  or schema change, run `rebuild`; nothing needs refetching.
-- ESPN clients get raw dicts, not models. The raw payload is what gets cached.
-- Only final games are ingested. `parse_summary` raises `GameNotFinalError` for an
-  unfinished game, so it is never cached or saved, and `ingest-week` reports it as
-  skipped. A final game never changes, so each one is fetched once and the cache never
-  expires (`--force` refetches). Bulk ingests pause `request_delay_seconds` between fetches.
-- The API never calls ESPN; it only reads SQLite. Ingestion is a CLI job.
+- Downloaded files are kept as-is in `data/raw/`, each with its ETag. Every ingest makes
+  conditional requests (`If-None-Match`), so unchanged files return 304 and aren't
+  downloaded again.
+- SQLite is disposable and rebuilt with `tables rebuild`, so there are no migrations (no
+  Alembic). After a model or schema change, run `rebuild`; nothing needs downloading.
+- Season files hold every game, but games are ingested by week. `data/raw/ingested.txt`
+  lists the game ids ingested so far, so `rebuild` restores exactly those games rather
+  than the whole season.
+- A game is ingested only if the schedule has its final score (`GameNotFinalError`
+  otherwise) and the pbp file has its plays (`GameUnavailableError` otherwise, which covers
+  the gap before the nightly update). Both are reported as skipped. If no game is final,
+  the pbp file isn't downloaded at all.
+- Re-ingesting a game replaces its drives and plays wholesale, so nflverse corrections
+  are picked up.
+- The API never downloads anything; it only reads SQLite. Ingestion is a CLI job.
 - SQLite runs in WAL mode so the CLI can ingest while the API serves reads.
 - The cache writes to a temp file and renames it, so a reader never sees a partial file.
 
 ### IDs
-- Games, drives and plays use ESPN ids, which are globally unique.
-- Teams are namespaced by league (`nfl-23`), because ESPN reuses team numbers across leagues.
+- IDs are built from facts and stable sources, never random, so rebuilds and re-ingests
+  reproduce them without any lookup table. Random GUIDs were rejected for that reason.
+- Games: nflverse's `game_id` (`2026_01_ATL_PIT`: season, week, away team, home team).
+- Teams: `nfl-{abbr}` in lowercase (`nfl-pit`), from nflverse's abbreviations.
+- Drives: `{game_id}-d{fixed_drive}`. nflverse's `fixed_drive` corrects the NFL's raw
+  drive numbers.
+- Plays: `{game_id}-{play_id}`. The NFL's `play_id` is stable across data corrections,
+  but it isn't sorted. Play `sequence` is our own 1..n ordinal from `order_sequence`.
 
 ### JSON:API
 - Resource types: `games`, `teams`, `drives`, `footballPlays`. Plays get a type per
@@ -105,35 +125,41 @@ ESPN JSON -> espn/models.py -> espn/mapping.py -> domain/ -> store/ (SQLite) -> 
 - Every error, including FastAPI's own 404s and validation errors, is a JSON:API
   error document. Invalid query params return 400, not FastAPI's default 422, as
   the spec requires.
-- Not built yet: `Accept`/`Content-Type` media-type negotiation (406/415).
+- Not built yet: `Accept`/`Content-Type` media-type negotiation (406/415), and player
+  resources (nflverse has passer, rusher and receiver ids and names per play).
 
 ### Domain notes
-- Games have no state attribute, since every stored game is final. Postponed or
-  canceled games are never `completed` on ESPN, so they're skipped like unfinished ones.
-- `yardLine` is ESPN's 0-100 field position. From the data seen so far, it is measured from the
-  home team's goal line. `yardsToEndzone` is the unambiguous one.
-- `possessionTeam` is ESPN's `start.team`. On kickoffs that's the kicking team.
+- Games have no state attribute, since every stored game is final.
+- `startTime` comes from the schedule's `gameday` + `gametime`, which are US/Eastern.
+- `homeScore`/`awayScore` on a play include that play's points.
+- `possessionTeam` is nflverse's `posteam`. On kickoffs that's the receiving team.
+- Play rows include non-plays (`game_start`, `timeout`, `end_quarter`, `end_game`).
+- `playType` is nflverse's `play_type_nfl` in lowercase. Drive `startReason`/`endReason`
+  are its drive transitions in lowercase.
 
 ### Library choices
 - **httpx2** (Pydantic's maintained continuation of httpx) is used instead of Requests,
   because it supports async. Starlette's TestClient has moved to it too. Tests mock
-  ESPN with `httpx2.MockTransport` passed into `EspnClient.open`. respx doesn't
+  nflverse with `httpx2.MockTransport` passed into `NflverseClient.open`. respx doesn't
   support httpx2.
 - **Plain SQLAlchemy** is used instead of SQLModel. Table rows, domain models and API resources are
   deliberately separate, so SQLModel's "one class for everything" offers little and
   adds a lagging wrapper.
 - **Typer** for the CLI. Its command docstrings are the `--help` text.
+- CSV is parsed with the stdlib `csv` module, keeping only the needed columns. A full
+  season takes about 0.5 s, so parquet (and a pyarrow dependency) isn't worth it.
 
 ### Licensing
-- The code is MIT. ESPN's API responses are ESPN's content and aren't covered (see the
-  README). Game facts themselves (scores, downs, play results) belong to no one.
-  The concerns are ESPN's Terms of Use and redistributing their raw responses.
-- `tests/fixtures/nfl-summary-401872658.json.gz` is ESPN's own content. Before making the
-  repo public, replace it with a trimmed, hand-edited fixture, or have tests download it.
+- The code is MIT. nflverse data is CC BY 4.0, which permits sharing with attribution
+  (the README credits it). The fixtures in `tests/fixtures/nflverse/` are trimmed copies
+  of real release files.
+- Game facts themselves belong to no one. The play `text` is the NFL's own wording.
 
 ## Adding a league
 
-1. Add it to `League` in `leagues.py`, and its ESPN URL segment to `LEAGUE_PATHS` in
-   `espn/codes.py`. NCAAF is `football/college-football`, MLB is `baseball/mlb`.
-2. NCAAF should reuse the football models and mapping as is.
-3. MLB needs its own play model and resource type (for example `baseballPlays`) and its own mapping.
+1. Add it to `League` in `leagues.py`.
+2. Add an adapter package alongside `nflverse/` for that league's source, mapping into
+   the existing domain models. NCAAF can reuse the football domain models. MLB needs
+   its own play model and resource type (for example `baseballPlays`).
+3. Candidate sources: cfbfastR / CollegeFootballData (NCAAF, free API key), MLB's stats
+   API, or the ESPN adapter from git history.

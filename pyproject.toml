@@ -1,7 +1,7 @@
 [project]
 name = "tables"
 version = "0.1.0"
-description = "ESPN play-by-play ingest, served as JSON:API"
+description = "NFL play-by-play from nflverse, served as JSON:API"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [
