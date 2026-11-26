@@ -113,8 +113,8 @@ nflverse release files -> nflverse/ (models, files, mapping) -> domain/ -> store
 Decided 2026-11-26:
 
 ```
-/{league}/teams[/{team}[/games[/{season}]]]
-/{league}/games[/{season}[/{week}[/{team}[/drives|/plays]]]]
+/{league}/teams[/{team}]
+/{league}/games/{season}[/{week}[/{team}[/drives|/plays]]]
 ```
 
 - The league is the top namespace, so `/mlb` or `/ncaaf` can be added later.
@@ -126,6 +126,9 @@ Decided 2026-11-26:
 - Season, week and team identify one game, because an NFL team plays at most once a
   week. nflverse numbers postseason weeks 19-22, continuing from the regular season, so
   no season-type segment is needed.
+- Game lists always start at a season. Unfiltered `/{league}/games` and the team game
+  lists (`/{league}/teams/{team}/games[/{season}]`) were removed as unbounded or
+  redundant for a weekly recap. Finding the latest season and week is left for later.
 - Either team finds the game (`repo.find_game` matches home or away), and the abbreviation
   is case-insensitive. The canonical `self` link always uses the home team, so there is
   one URL per game. A 404 for the away team was rejected as surprising.

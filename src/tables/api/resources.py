@@ -27,7 +27,6 @@ FOOTBALL_PLAYS = "footballPlays"
 class TeamResource(Resource):
     type: Literal["teams"]
     attributes: TeamAttributes
-    relationship_names: ClassVar[frozenset[str]] = frozenset({"games"})
 
 
 class GameResource(Resource):
@@ -108,9 +107,6 @@ class Urls:
         league, abbreviation = split_team_id(team_id)
         return f"{self.base}/{league}/teams/{abbreviation}"
 
-    def team_games(self, team_id: str) -> str:
-        return f"{self.team(team_id)}/games"
-
     def game(self, game: Game) -> str:
         _, home = split_team_id(game.home_team_id)
         return f"{self.base}/{game.league}/games/{game.season}/{game.week}/{home}"
@@ -140,7 +136,6 @@ def team_resource(team: Team, url: Urls) -> TeamResource:
         type=TEAMS,
         id=team.id,
         attributes=_attributes(TeamAttributes, team),
-        relationships={"games": Relationship(links=Links(related=url.team_games(team.id)))},
         links=Links(self_=url.team(team.id)),
     )
 

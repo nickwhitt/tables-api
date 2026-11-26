@@ -5,17 +5,15 @@ from tables.api.deps import ERROR_RESPONSES, get_session, render
 from tables.api.resources import (
     FIELDS,
     TEAMS,
-    GameListDocument,
     TeamDocument,
     TeamListDocument,
     Urls,
     team_resource,
 )
-from tables.api.routes.games import SeasonPath, games_response, list_fields, list_include
 from tables.domain.common import Team, make_team_id
 from tables.jsonapi.document import JsonApiResponse
 from tables.jsonapi.errors import JsonApiError
-from tables.jsonapi.query import Fieldsets, Page, fieldsets_param, page_param
+from tables.jsonapi.query import Fieldsets, fieldsets_param
 from tables.leagues import League
 from tables.store import repo
 
@@ -60,51 +58,5 @@ def router(league: League) -> APIRouter:
             data=team_resource(found, Urls(request)), links={"self": str(request.url)}
         )
         return render(document, fields)
-
-    @api.get("/{team}/games", response_model=GameListDocument, summary="A team's games")
-    def list_team_games(
-        request: Request,
-        team: str = TeamPath,
-        session: Session = Depends(get_session),
-        page: Page = Depends(page_param),
-        include: set[str] = Depends(list_include),
-        fields: Fieldsets = Depends(list_fields),
-    ) -> JsonApiResponse:
-        found = require_team(session, team)
-        return games_response(
-            request,
-            session,
-            league=league,
-            team_id=found.id,
-            page=page,
-            include=include,
-            fields=fields,
-        )
-
-    @api.get(
-        "/{team}/games/{season}",
-        response_model=GameListDocument,
-        summary="A team's games in one season",
-    )
-    def list_team_season(
-        request: Request,
-        team: str = TeamPath,
-        season: int = SeasonPath,
-        session: Session = Depends(get_session),
-        page: Page = Depends(page_param),
-        include: set[str] = Depends(list_include),
-        fields: Fieldsets = Depends(list_fields),
-    ) -> JsonApiResponse:
-        found = require_team(session, team)
-        return games_response(
-            request,
-            session,
-            league=league,
-            season=season,
-            team_id=found.id,
-            page=page,
-            include=include,
-            fields=fields,
-        )
 
     return api

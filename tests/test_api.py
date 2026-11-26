@@ -92,7 +92,7 @@ def test_drive_plays_link(client: TestClient) -> None:
 
 
 def test_game_lists_narrow_by_path(client: TestClient) -> None:
-    for url in ("/nfl/games", "/nfl/games/2026", "/nfl/games/2026/1"):
+    for url in ("/nfl/games/2026", "/nfl/games/2026/1"):
         body = client.get(url).json()
         assert [g["id"] for g in body["data"]] == [GAME_ID], url
         assert body["meta"]["total"] == 1
@@ -114,14 +114,6 @@ def test_teams(client: TestClient) -> None:
     assert team["links"]["self"].endswith("/nfl/teams/pit")
 
 
-def test_team_games(client: TestClient) -> None:
-    team = client.get("/nfl/teams/atl").json()["data"]
-    games = client.get(team["relationships"]["games"]["links"]["related"]).json()["data"]
-    assert [g["id"] for g in games] == [GAME_ID]
-    assert [g["id"] for g in client.get("/nfl/teams/atl/games/2026").json()["data"]] == [GAME_ID]
-    assert client.get("/nfl/teams/atl/games/2025").json()["data"] == []
-
-
 def _error(response, status: int) -> dict:  # type: ignore[no-untyped-def]
     assert response.status_code == status
     assert response.headers["content-type"] == MEDIA_TYPE
@@ -135,7 +127,6 @@ def test_errors(client: TestClient) -> None:
     assert error["detail"] == "No nfl game for 'pit' in 2026 week 2."
 
     _error(client.get("/nfl/teams/xyz"), 404)
-    _error(client.get("/nfl/teams/xyz/games"), 404)
 
     error = _error(client.get("/nfl/games/abc"), 400)
     assert error["source"] == {"parameter": "season"}
@@ -155,9 +146,6 @@ def test_openapi_schema(client: TestClient) -> None:
     expected = {
         "/nfl/teams",
         "/nfl/teams/{team}",
-        "/nfl/teams/{team}/games",
-        "/nfl/teams/{team}/games/{season}",
-        "/nfl/games",
         "/nfl/games/{season}",
         "/nfl/games/{season}/{week}",
         "/nfl/games/{season}/{week}/{team}",

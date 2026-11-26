@@ -47,7 +47,6 @@ def games_response(
     league: League,
     season: int | None = None,
     week: int | None = None,
-    team_id: str | None = None,
     page: Page,
     include: set[str],
     fields: Fieldsets,
@@ -57,7 +56,6 @@ def games_response(
         league=league,
         season=season,
         week=week,
-        team_id=team_id,
         offset=page.offset,
         limit=page.size,
     )
@@ -85,18 +83,6 @@ def router(league: League) -> APIRouter:
                 f"No {league} game for '{team}' in {season} week {week}.",
             )
         return game
-
-    @api.get("", response_model=GameListDocument, summary="All games")
-    def list_all(
-        request: Request,
-        session: Session = Depends(get_session),
-        page: Page = Depends(page_param),
-        include: set[str] = Depends(list_include),
-        fields: Fieldsets = Depends(list_fields),
-    ) -> JsonApiResponse:
-        return games_response(
-            request, session, league=league, page=page, include=include, fields=fields
-        )
 
     @api.get("/{season}", response_model=GameListDocument, summary="A season's games")
     def list_season(
