@@ -1,0 +1,45 @@
+[project]
+name = "tables"
+version = "0.1.0"
+description = "ESPN play-by-play ingest, served as JSON:API"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Nick Whitt", email = "nick.whitt@pm.me" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi>=0.165.0",
+    "httpx2>=2.16.2",
+    "pydantic-settings>=2.16.3",
+    "sqlalchemy>=2.1.9",
+    "typer>=0.29.3",
+    "uvicorn[standard]>=0.54.0",
+]
+
+[project.scripts]
+tables = "tables.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["B008"]
