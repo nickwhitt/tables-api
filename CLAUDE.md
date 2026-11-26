@@ -31,6 +31,8 @@ uv run tables serve --reload                      # API on :8000, Swagger at /do
   no comments or text that explain reasons or plans.
 - Ruff ignores `B008` because FastAPI's `Depends()`/`Query()` argument defaults are
   idiomatic.
+- API responses and the OpenAPI text are for consumers, who can't run the CLI. Never
+  mention CLI commands, ingestion or other operator steps in them.
 - The user does all git commits and staging. Don't commit, and don't stage (no `git add`
   or `git rm`).
 - Use `uv` for everything (`uv add`, `uv run`). There is no pip, pipenv or Poetry.
@@ -106,6 +108,31 @@ nflverse release files -> nflverse/ (models, files, mapping) -> domain/ -> store
   drive numbers.
 - Plays: `{game_id}-{play_id}`. The NFL's `play_id` is stable across data corrections,
   but it isn't sorted. Play `sequence` is our own 1..n ordinal from `order_sequence`.
+
+### URLs
+Decided 2026-11-26:
+
+```
+/{league}/teams[/{team}[/games[/{season}]]]
+/{league}/games[/{season}[/{week}[/{team}[/drives|/plays]]]]
+```
+
+- The league is the top namespace, so `/mlb` or `/ncaaf` can be added later.
+  `routes/games.py` and `routes/teams.py` are router factories taking a `League`, and
+  `app.py` mounts one of each per `League` member.
+- Season and week are path segments, not `filter[...]` params. JSON:API doesn't prescribe
+  URL structure. Query filters are kept only for things that aren't part of the hierarchy
+  (`filter[period]`, `filter[drive]` on plays).
+- Season, week and team identify one game, because an NFL team plays at most once a
+  week. nflverse numbers postseason weeks 19-22, continuing from the regular season, so
+  no season-type segment is needed.
+- Either team finds the game (`repo.find_game` matches home or away), and the abbreviation
+  is case-insensitive. The canonical `self` link always uses the home team, so there is
+  one URL per game. A 404 for the away team was rejected as surprising.
+- JSON:API `id`s stay as before (`2026_01_ATL_PIT`, `nfl-pit`) and are independent of URLs.
+  Clients should follow `links` rather than build URLs. `api.resources.Urls` is the only
+  place URLs are constructed.
+- Other leagues will need their own game key: MLB has no weeks and plays doubleheaders.
 
 ### JSON:API
 - Resource types: `games`, `teams`, `drives`, `footballPlays`. Plays get a type per

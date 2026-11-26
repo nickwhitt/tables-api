@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from tables.domain.common import Game, SeasonType, Team
+from tables.domain.common import Game, Team
 from tables.domain.football import Drive, FootballGame, FootballPlay
 from tables.leagues import League
 from tables.store.db import DriveRow, FootballPlayRow, GameRow, TeamRow
@@ -34,7 +34,6 @@ def list_games(
     *,
     league: League | None = None,
     season: int | None = None,
-    season_type: SeasonType | None = None,
     week: int | None = None,
     team_id: str | None = None,
     offset: int = 0,
@@ -46,8 +45,6 @@ def list_games(
         stmt = stmt.where(GameRow.league == league)
     if season is not None:
         stmt = stmt.where(GameRow.season == season)
-    if season_type is not None:
-        stmt = stmt.where(GameRow.season_type == season_type)
     if week is not None:
         stmt = stmt.where(GameRow.week == week)
     if team_id is not None:
@@ -58,6 +55,21 @@ def list_games(
         stmt.order_by(GameRow.start_time, GameRow.id).offset(offset).limit(limit)
     )
     return [Game.model_validate(r) for r in rows], total
+
+
+def find_game(
+    session: Session, *, league: League, season: int, week: int, team_id: str
+) -> Game | None:
+    """The game `team_id` played in that week, home or away."""
+    row = session.scalars(
+        select(GameRow).where(
+            GameRow.league == league,
+            GameRow.season == season,
+            GameRow.week == week,
+            or_(GameRow.home_team_id == team_id, GameRow.away_team_id == team_id),
+        )
+    ).first()
+    return Game.model_validate(row) if row else None
 
 
 def get_team(session: Session, team_id: str) -> Team | None:

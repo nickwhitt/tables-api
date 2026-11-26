@@ -24,10 +24,11 @@ uv run tables serve --reload                      # API on :8000, Swagger UI at 
 Examples:
 
 ```
-GET /games?filter[season]=2026&filter[week]=1&include=homeTeam,awayTeam
-GET /games/2026_01_ATL_PIT?include=drives,plays&fields[footballPlays]=clock,position,text
-GET /games/2026_01_ATL_PIT/plays?filter[period]=4
-GET /teams/nfl-pit
+GET /nfl/games/2026/1                         # a week's games
+GET /nfl/games/2026/1/phi                     # one game, by either team
+GET /nfl/games/2026/1/phi?include=drives,plays&fields[footballPlays]=clock,position,text
+GET /nfl/games/2026/1/phi/plays?filter[period]=4
+GET /nfl/teams/phi/games/2026                 # a team's season
 ```
 
 ## How it works
@@ -46,6 +47,8 @@ nflverse release files -> nflverse/ -> domain/ -> store/ (SQLite) -> api/ (JSON:
 - SQLite (`data/tables.db`) can be rebuilt at any time from `data/raw/` with
   `tables rebuild`, which reloads every game ingested so far.
 - The API only reads SQLite. Loading data is the CLI's job.
+- URLs are namespaced by league (`/nfl/...`). Within a season and week, a game is
+  found by either team's abbreviation; its `self` link uses the home team.
 - IDs: games use nflverse's ids (`2026_01_ATL_PIT`), teams are `nfl-pit`, drives
   are `{game}-d{n}` and plays are `{game}-{play_id}`.
 

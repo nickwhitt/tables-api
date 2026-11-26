@@ -3,7 +3,7 @@ from typing import Annotated, ClassVar, Literal
 from fastapi import Request
 from pydantic import BaseModel, Field
 
-from tables.domain.common import Game, GameAttributes, Team, TeamAttributes
+from tables.domain.common import Game, GameAttributes, Team, TeamAttributes, split_team_id
 from tables.domain.football import (
     Drive,
     DriveAttributes,
@@ -27,6 +27,7 @@ FOOTBALL_PLAYS = "footballPlays"
 class TeamResource(Resource):
     type: Literal["teams"]
     attributes: TeamAttributes
+    relationship_names: ClassVar[frozenset[str]] = frozenset({"games"})
 
 
 class GameResource(Resource):
@@ -96,11 +97,21 @@ FIELDS: dict[str, frozenset[str]] = {
 
 
 class Urls:
+    """Canonical URLs: /{league}/teams/{abbr} and /{league}/games/{season}/{week}/{home}."""
+
     def __init__(self, request: Request) -> None:
         self.base = str(request.base_url).rstrip("/")
 
-    def __call__(self, *parts: str, query: str = "") -> str:
-        return f"{self.base}/{'/'.join(parts)}" + (f"?{query}" if query else "")
+    def team(self, team_id: str) -> str:
+        league, abbreviation = split_team_id(team_id)
+        return f"{self.base}/{league}/teams/{abbreviation}"
+
+    def team_games(self, team_id: str) -> str:
+        return f"{self.team(team_id)}/games"
+
+    def game(self, game: Game) -> str:
+        _, home = split_team_id(game.home_team_id)
+        return f"{self.base}/{game.league}/games/{game.season}/{game.week}/{home}"
 
 
 def _attributes[A: BaseModel](model: type[A], obj: BaseModel) -> A:
@@ -127,7 +138,8 @@ def team_resource(team: Team, url: Urls) -> TeamResource:
         type=TEAMS,
         id=team.id,
         attributes=_attributes(TeamAttributes, team),
-        links=Links(self_=url(TEAMS, team.id)),
+        relationships={"games": Relationship(links=Links(related=url.team_games(team.id)))},
+        links=Links(self_=url.team(team.id)),
     )
 
 
@@ -138,48 +150,47 @@ def game_resource(
     drive_ids: list[str] | None = None,
     play_ids: list[str] | None = None,
 ) -> GameResource:
+    game_url = url.game(game)
     return GameResource(
         type=GAMES,
         id=game.id,
         attributes=_attributes(GameAttributes, game),
         relationships={
-            "homeTeam": _to_one(TEAMS, game.home_team_id, url(TEAMS, game.home_team_id)),
-            "awayTeam": _to_one(TEAMS, game.away_team_id, url(TEAMS, game.away_team_id)),
-            "drives": _to_many(DRIVES, drive_ids, url(GAMES, game.id, "drives")),
-            "plays": _to_many(FOOTBALL_PLAYS, play_ids, url(GAMES, game.id, "plays")),
+            "homeTeam": _to_one(TEAMS, game.home_team_id, url.team(game.home_team_id)),
+            "awayTeam": _to_one(TEAMS, game.away_team_id, url.team(game.away_team_id)),
+            "drives": _to_many(DRIVES, drive_ids, f"{game_url}/drives"),
+            "plays": _to_many(FOOTBALL_PLAYS, play_ids, f"{game_url}/plays"),
         },
-        links=Links(self_=url(GAMES, game.id)),
+        links=Links(self_=game_url),
     )
 
 
-def drive_resource(drive: Drive, url: Urls) -> DriveResource:
+def drive_resource(drive: Drive, game_url: str, url: Urls) -> DriveResource:
     return DriveResource(
         type=DRIVES,
         id=drive.id,
         attributes=_attributes(DriveAttributes, drive),
         relationships={
-            "game": _to_one(GAMES, drive.game_id, url(GAMES, drive.game_id)),
+            "game": _to_one(GAMES, drive.game_id, game_url),
             "team": _to_one(
-                TEAMS, drive.team_id, url(TEAMS, drive.team_id) if drive.team_id else None
+                TEAMS, drive.team_id, url.team(drive.team_id) if drive.team_id else None
             ),
             "plays": Relationship(
-                links=Links(
-                    related=url(GAMES, drive.game_id, "plays", query=f"filter[drive]={drive.id}")
-                )
+                links=Links(related=f"{game_url}/plays?filter[drive]={drive.id}")
             ),
         },
     )
 
 
-def football_play_resource(play: FootballPlay, url: Urls) -> FootballPlayResource:
-    team_link = url(TEAMS, play.possession_team_id) if play.possession_team_id else None
+def football_play_resource(play: FootballPlay, game_url: str, url: Urls) -> FootballPlayResource:
+    team = play.possession_team_id
     return FootballPlayResource(
         type=FOOTBALL_PLAYS,
         id=play.id,
         attributes=_attributes(FootballPlayAttributes, play),
         relationships={
-            "game": _to_one(GAMES, play.game_id, url(GAMES, play.game_id)),
+            "game": _to_one(GAMES, play.game_id, game_url),
             "drive": _to_one(DRIVES, play.drive_id),
-            "possessionTeam": _to_one(TEAMS, play.possession_team_id, team_link),
+            "possessionTeam": _to_one(TEAMS, team, url.team(team) if team else None),
         },
     )

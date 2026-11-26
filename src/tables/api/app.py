@@ -8,12 +8,13 @@ from tables.api.routes import games, teams
 from tables.config import Settings, get_settings
 from tables.jsonapi.document import JsonApiResponse
 from tables.jsonapi.errors import install_error_handlers
+from tables.leagues import League
 from tables.store.db import create_db_engine
 
 DESCRIPTION = """
 Football play-by-play, served as [JSON:API 1.1](https://jsonapi.org/format/1.1/).
 
-Read-only: data is loaded with the `tables ingest` CLI command.
+Read-only.
 """
 
 
@@ -35,6 +36,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         default_response_class=JsonApiResponse,
     )
     install_error_handlers(app)
-    app.include_router(games.router)
-    app.include_router(teams.router)
+    for league in League:
+        app.include_router(teams.router(league))
+        app.include_router(games.router(league))
     return app

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 from sqlalchemy.orm import Session
 
 from tables.api.deps import ERROR_RESPONSES, get_session, render
@@ -19,25 +19,19 @@ from tables.api.resources import (
     game_resource,
     team_resource,
 )
-from tables.domain.common import Game, SeasonType
+from tables.domain.common import Game, make_team_id
 from tables.jsonapi.document import JsonApiResponse
 from tables.jsonapi.errors import JsonApiError
 from tables.jsonapi.query import Fieldsets, Page, fieldsets_param, include_param, page_param
 from tables.leagues import League
 from tables.store import repo
 
-router = APIRouter(prefix="/games", tags=["games"], responses=ERROR_RESPONSES)
+SeasonPath = Path(description="Season year, e.g. 2026")
+WeekPath = Path(description="Week number; postseason weeks continue the count (19-22)")
+TeamPath = Path(description="Either team's abbreviation, e.g. phi")
 
-
-def _require_game(session: Session, game_id: str) -> Game:
-    game = repo.get_game(session, game_id)
-    if game is None:
-        raise JsonApiError(
-            404,
-            "Game not found",
-            f"Game {game_id} has not been ingested. Run: tables ingest {game_id}",
-        )
-    return game
+list_include = include_param("homeTeam", "awayTeam")
+list_fields = fieldsets_param({GAMES: FIELDS[GAMES], TEAMS: FIELDS[TEAMS]})
 
 
 def _included_teams(session: Session, games: list[Game], include: set[str], url: Urls) -> list:
@@ -46,26 +40,24 @@ def _included_teams(session: Session, games: list[Game], include: set[str], url:
     return [team_resource(t, url) for t in repo.get_teams(session, ids)] if ids else []
 
 
-@router.get("", response_model=GameListDocument, summary="List games")
-def list_games(
+def games_response(
     request: Request,
-    session: Session = Depends(get_session),
-    league: League | None = Query(None, alias="filter[league]"),
-    season: int | None = Query(None, alias="filter[season]"),
-    season_type: SeasonType | None = Query(None, alias="filter[seasonType]"),
-    week: int | None = Query(None, alias="filter[week]"),
-    team: str | None = Query(None, alias="filter[team]", description="Team id, e.g. nfl-23"),
-    page: Page = Depends(page_param),
-    include: set[str] = Depends(include_param("homeTeam", "awayTeam")),
-    fields: Fieldsets = Depends(fieldsets_param({GAMES: FIELDS[GAMES], TEAMS: FIELDS[TEAMS]})),
+    session: Session,
+    *,
+    league: League,
+    season: int | None = None,
+    week: int | None = None,
+    team_id: str | None = None,
+    page: Page,
+    include: set[str],
+    fields: Fieldsets,
 ) -> JsonApiResponse:
     games, total = repo.list_games(
         session,
         league=league,
         season=season,
-        season_type=season_type,
         week=week,
-        team_id=team,
+        team_id=team_id,
         offset=page.offset,
         limit=page.size,
     )
@@ -79,73 +71,153 @@ def list_games(
     return render(document, fields)
 
 
-@router.get("/{game_id}", response_model=GameDocument, summary="Get one game")
-def get_game(
-    game_id: str,
-    request: Request,
-    session: Session = Depends(get_session),
-    include: set[str] = Depends(include_param("homeTeam", "awayTeam", "drives", "plays")),
-    fields: Fieldsets = Depends(
-        fieldsets_param({t: FIELDS[t] for t in (GAMES, TEAMS, DRIVES, FOOTBALL_PLAYS)})
-    ),
-) -> JsonApiResponse:
-    game = _require_game(session, game_id)
-    url = Urls(request)
-    included: list[IncludedResource] = list(_included_teams(session, [game], include, url))
+def router(league: League) -> APIRouter:
+    api = APIRouter(prefix=f"/{league}/games", tags=[f"{league} games"], responses=ERROR_RESPONSES)
 
-    drive_ids = play_ids = None
-    if "drives" in include:
-        drives = repo.get_drives(session, game_id)
-        drive_ids = [d.id for d in drives]
-        included += [drive_resource(d, url) for d in drives]
-    if "plays" in include:
-        plays = repo.get_plays(session, game_id)
-        play_ids = [p.id for p in plays]
-        included += [football_play_resource(p, url) for p in plays]
+    def require_game(session: Session, season: int, week: int, team: str) -> Game:
+        game = repo.find_game(
+            session, league=league, season=season, week=week, team_id=make_team_id(league, team)
+        )
+        if game is None:
+            raise JsonApiError(
+                404,
+                "Game not found",
+                f"No {league} game for '{team}' in {season} week {week}.",
+            )
+        return game
 
-    document = GameDocument(
-        data=game_resource(game, url, drive_ids=drive_ids, play_ids=play_ids),
-        included=included if include else None,
-        links={"self": str(request.url)},
+    @api.get("", response_model=GameListDocument, summary="All games")
+    def list_all(
+        request: Request,
+        session: Session = Depends(get_session),
+        page: Page = Depends(page_param),
+        include: set[str] = Depends(list_include),
+        fields: Fieldsets = Depends(list_fields),
+    ) -> JsonApiResponse:
+        return games_response(
+            request, session, league=league, page=page, include=include, fields=fields
+        )
+
+    @api.get("/{season}", response_model=GameListDocument, summary="A season's games")
+    def list_season(
+        request: Request,
+        season: int = SeasonPath,
+        session: Session = Depends(get_session),
+        page: Page = Depends(page_param),
+        include: set[str] = Depends(list_include),
+        fields: Fieldsets = Depends(list_fields),
+    ) -> JsonApiResponse:
+        return games_response(
+            request,
+            session,
+            league=league,
+            season=season,
+            page=page,
+            include=include,
+            fields=fields,
+        )
+
+    @api.get("/{season}/{week}", response_model=GameListDocument, summary="A week's games")
+    def list_week(
+        request: Request,
+        season: int = SeasonPath,
+        week: int = WeekPath,
+        session: Session = Depends(get_session),
+        page: Page = Depends(page_param),
+        include: set[str] = Depends(list_include),
+        fields: Fieldsets = Depends(list_fields),
+    ) -> JsonApiResponse:
+        return games_response(
+            request,
+            session,
+            league=league,
+            season=season,
+            week=week,
+            page=page,
+            include=include,
+            fields=fields,
+        )
+
+    @api.get("/{season}/{week}/{team}", response_model=GameDocument, summary="One game")
+    def get_game(
+        request: Request,
+        season: int = SeasonPath,
+        week: int = WeekPath,
+        team: str = TeamPath,
+        session: Session = Depends(get_session),
+        include: set[str] = Depends(include_param("homeTeam", "awayTeam", "drives", "plays")),
+        fields: Fieldsets = Depends(
+            fieldsets_param({t: FIELDS[t] for t in (GAMES, TEAMS, DRIVES, FOOTBALL_PLAYS)})
+        ),
+    ) -> JsonApiResponse:
+        game = require_game(session, season, week, team)
+        url = Urls(request)
+        game_url = url.game(game)
+        included: list[IncludedResource] = list(_included_teams(session, [game], include, url))
+
+        drive_ids = play_ids = None
+        if "drives" in include:
+            drives = repo.get_drives(session, game.id)
+            drive_ids = [d.id for d in drives]
+            included += [drive_resource(d, game_url, url) for d in drives]
+        if "plays" in include:
+            plays = repo.get_plays(session, game.id)
+            play_ids = [p.id for p in plays]
+            included += [football_play_resource(p, game_url, url) for p in plays]
+
+        document = GameDocument(
+            data=game_resource(game, url, drive_ids=drive_ids, play_ids=play_ids),
+            included=included if include else None,
+            links={"self": str(request.url)},
+        )
+        return render(document, fields)
+
+    @api.get(
+        "/{season}/{week}/{team}/drives",
+        response_model=DriveListDocument,
+        summary="A game's drives",
     )
-    return render(document, fields)
+    def list_drives(
+        request: Request,
+        season: int = SeasonPath,
+        week: int = WeekPath,
+        team: str = TeamPath,
+        session: Session = Depends(get_session),
+        fields: Fieldsets = Depends(fieldsets_param({DRIVES: FIELDS[DRIVES]})),
+    ) -> JsonApiResponse:
+        game = require_game(session, season, week, team)
+        url = Urls(request)
+        drives = repo.get_drives(session, game.id)
+        document = DriveListDocument(
+            data=[drive_resource(d, url.game(game), url) for d in drives],
+            links={"self": str(request.url)},
+            meta={"total": len(drives)},
+        )
+        return render(document, fields)
 
-
-@router.get("/{game_id}/drives", response_model=DriveListDocument, summary="A game's drives")
-def list_drives(
-    game_id: str,
-    request: Request,
-    session: Session = Depends(get_session),
-    fields: Fieldsets = Depends(fieldsets_param({DRIVES: FIELDS[DRIVES]})),
-) -> JsonApiResponse:
-    _require_game(session, game_id)
-    url = Urls(request)
-    drives = repo.get_drives(session, game_id)
-    document = DriveListDocument(
-        data=[drive_resource(d, url) for d in drives],
-        links={"self": str(request.url)},
-        meta={"total": len(drives)},
+    @api.get(
+        "/{season}/{week}/{team}/plays",
+        response_model=FootballPlayListDocument,
+        summary="A game's play-by-play",
     )
-    return render(document, fields)
+    def list_plays(
+        request: Request,
+        season: int = SeasonPath,
+        week: int = WeekPath,
+        team: str = TeamPath,
+        session: Session = Depends(get_session),
+        period: int | None = Query(None, alias="filter[period]", ge=1),
+        drive: str | None = Query(None, alias="filter[drive]", description="Drive id"),
+        fields: Fieldsets = Depends(fieldsets_param({FOOTBALL_PLAYS: FIELDS[FOOTBALL_PLAYS]})),
+    ) -> JsonApiResponse:
+        game = require_game(session, season, week, team)
+        url = Urls(request)
+        plays = repo.get_plays(session, game.id, period=period, drive_id=drive)
+        document = FootballPlayListDocument(
+            data=[football_play_resource(p, url.game(game), url) for p in plays],
+            links={"self": str(request.url)},
+            meta={"total": len(plays)},
+        )
+        return render(document, fields)
 
-
-@router.get(
-    "/{game_id}/plays", response_model=FootballPlayListDocument, summary="A game's play-by-play"
-)
-def list_plays(
-    game_id: str,
-    request: Request,
-    session: Session = Depends(get_session),
-    period: int | None = Query(None, alias="filter[period]", ge=1),
-    drive: str | None = Query(None, alias="filter[drive]", description="Drive id"),
-    fields: Fieldsets = Depends(fieldsets_param({FOOTBALL_PLAYS: FIELDS[FOOTBALL_PLAYS]})),
-) -> JsonApiResponse:
-    _require_game(session, game_id)
-    url = Urls(request)
-    plays = repo.get_plays(session, game_id, period=period, drive_id=drive)
-    document = FootballPlayListDocument(
-        data=[football_play_resource(p, url) for p in plays],
-        links={"self": str(request.url)},
-        meta={"total": len(plays)},
-    )
-    return render(document, fields)
+    return api

@@ -27,6 +27,12 @@ def make_team_id(league: League, abbreviation: str) -> str:
     return f"{league}-{abbreviation.lower()}"
 
 
+def split_team_id(team_id: str) -> tuple[League, str]:
+    """`"nfl-pit"` -> `(League.NFL, "pit")`"""
+    league, _, abbreviation = team_id.partition("-")
+    return League(league), abbreviation
+
+
 class TeamAttributes(DomainModel):
     league: League
     abbreviation: str
