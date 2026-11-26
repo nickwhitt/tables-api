@@ -58,8 +58,8 @@ nflverse release files -> nflverse/ (models, files, mapping) -> domain/ -> store
   - NFL.com's API (`api.nfl.com`) needs auth tokens, and its old public feed is gone.
   - Bulk season files suit a weekly job better than per-game API calls.
   - Its game ids are already built from facts.
-  - It has structured player columns and advanced stats (EPA, win probability). These
-    aren't used yet.
+  - It has structured player columns and advanced stats (EPA, win probability). The
+    advanced stats are exposed; the player columns aren't used yet.
 - The pbp file is rebuilt daily at about 05:03 ET, so Tuesday's file should include
   Monday Night Football. Confirm this on a real Tuesday before relying on it.
 - The ESPN adapter it replaced is in git history, in the commit before the switch. ESPN
@@ -160,6 +160,18 @@ Decided 2026-11-26:
 - `startTime` comes from the schedule's `gameday` + `gametime`, which are US/Eastern.
 - `homeScore`/`awayScore` on a play include that play's points.
 - `possessionTeam` is nflverse's `posteam`. On kickoffs that's the receiving team.
+- Games carry the schedule's stadium, weather, officials, coaches, starting quarterbacks
+  (names only), rest days and betting lines. `spread` is positive when the home team was
+  favored. Teams carry all four colors and logo URLs.
+- Plays expose situation fields, outcome flags and nflverse's modeled values (expected
+  points, win probability, completion probability, pass rate over expected). Flags
+  are booleans and blank cells become false; modeled values stay null where nflverse
+  has none (non-plays).
+- `penaltyTeam` is a to-one relationship to the team that committed the penalty.
+- Deliberately not exposed: the ~110 player columns, the cumulative `total_*_epa`/`wpa`
+  columns, `lateral_*` and per-tackler fields, the minor kickoff and punt flags,
+  `play_clock` (always 0), cross-reference ids (ESPN, PFR, PFF) and the drive start and
+  end play ids.
 - Play rows include non-plays (`game_start`, `timeout`, `end_quarter`, `end_game`).
 - `playType` is nflverse's `play_type_nfl` in lowercase. Drive `startReason`/`endReason`
   are its drive transitions in lowercase.

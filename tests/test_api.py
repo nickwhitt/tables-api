@@ -62,6 +62,18 @@ def test_null_to_one_relationship_is_explicit(client: TestClient) -> None:
     assert all("data" in p["relationships"]["possessionTeam"] for p in plays)
 
 
+def test_new_attributes_and_penalty_team(client: TestClient) -> None:
+    game = client.get(GAME_URL).json()["data"]["attributes"]
+    assert (game["stadium"], game["windSpeed"], game["overUnder"]) == ("Acrisure Stadium", 4, 40.5)
+    plays = {p["id"]: p for p in client.get(f"{GAME_URL}/plays").json()["data"]}
+    penalty = plays[f"{GAME_ID}-622"]
+    assert penalty["attributes"]["penaltyType"] == "Offensive Holding"
+    assert penalty["relationships"]["penaltyTeam"]["data"] == {"type": "teams", "id": "nfl-atl"}
+    assert plays[f"{GAME_ID}-68"]["relationships"]["penaltyTeam"]["data"] is None
+    team = client.get("/nfl/teams/pit").json()["data"]["attributes"]
+    assert team["secondaryColor"] == "ffb612"
+
+
 def test_list_plays_filtered(client: TestClient) -> None:
     body = client.get(f"{GAME_URL}/plays", params={"filter[period]": 4}).json()
     plays = body["data"]

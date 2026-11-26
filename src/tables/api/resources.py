@@ -47,7 +47,9 @@ class DriveResource(Resource):
 class FootballPlayResource(Resource):
     type: Literal["footballPlays"]
     attributes: FootballPlayAttributes
-    relationship_names: ClassVar[frozenset[str]] = frozenset({"game", "drive", "possessionTeam"})
+    relationship_names: ClassVar[frozenset[str]] = frozenset(
+        {"game", "drive", "possessionTeam", "penaltyTeam"}
+    )
 
 
 IncludedResource = Annotated[
@@ -184,6 +186,7 @@ def drive_resource(drive: Drive, game_url: str, url: Urls) -> DriveResource:
 
 def football_play_resource(play: FootballPlay, game_url: str, url: Urls) -> FootballPlayResource:
     team = play.possession_team_id
+    penalty_team = play.penalty_team_id
     return FootballPlayResource(
         type=FOOTBALL_PLAYS,
         id=play.id,
@@ -192,5 +195,8 @@ def football_play_resource(play: FootballPlay, game_url: str, url: Urls) -> Foot
             "game": _to_one(GAMES, play.game_id, game_url),
             "drive": _to_one(DRIVES, play.drive_id),
             "possessionTeam": _to_one(TEAMS, team, url.team(team) if team else None),
+            "penaltyTeam": _to_one(
+                TEAMS, penalty_team, url.team(penalty_team) if penalty_team else None
+            ),
         },
     )

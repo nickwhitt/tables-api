@@ -41,7 +41,14 @@ class TeamAttributes(DomainModel):
     name: str | None
     conference: str | None
     division: str | None
-    color: str | None = Field(description='Hex RGB without "#", e.g. "a71930"')
+    color: str | None = Field(description='Primary color, hex RGB without "#", e.g. "a71930"')
+    secondary_color: str | None = Field(description="Same format as `color`")
+    tertiary_color: str | None = Field(description="Same format as `color`")
+    quaternary_color: str | None = Field(description="Same format as `color`")
+    logo_url: str | None
+    squared_logo_url: str | None = Field(description="Logo cropped to a square")
+    wordmark_url: str | None
+    conference_logo_url: str | None
 
 
 class Team(TeamAttributes):
@@ -58,6 +65,30 @@ class GameAttributes(DomainModel):
     home_score: int
     away_score: int
     neutral_site: bool
+    stadium: str | None
+    roof: str | None = Field(description='"outdoors", "dome", "closed" or "open"')
+    surface: str | None = Field(description='e.g. "grass", "fieldturf"')
+    temperature: int | None = Field(description="Degrees Fahrenheit; null for indoor games")
+    wind_speed: int | None = Field(description="Miles per hour; null for indoor games")
+    referee: str | None
+    home_coach: str | None
+    away_coach: str | None
+    home_quarterback: str | None = Field(description="Starting quarterback")
+    away_quarterback: str | None = Field(description="Starting quarterback")
+    home_rest_days: int | None = Field(description="Days since the home team's previous game")
+    away_rest_days: int | None = Field(description="Days since the away team's previous game")
+    division_game: bool
+    spread: float | None = Field(
+        description="Closing point spread. Positive when the home team was favored, "
+        "negative when the away team was"
+    )
+    over_under: float | None = Field(description="Closing total points line")
+    home_moneyline: int | None = Field(description="American odds")
+    away_moneyline: int | None = Field(description="American odds")
+    home_spread_odds: int | None = Field(description="American odds on the home team's spread")
+    away_spread_odds: int | None = Field(description="American odds on the away team's spread")
+    over_odds: int | None = Field(description="American odds on the total going over")
+    under_odds: int | None = Field(description="American odds on the total going under")
 
 
 class Game(GameAttributes):

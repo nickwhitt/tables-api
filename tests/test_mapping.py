@@ -6,7 +6,7 @@ from tables.domain.common import SeasonType
 from tables.domain.football import FootballGame
 from tables.nflverse.files import read_rows
 from tables.nflverse.mapping import GameNotFinalError, GameUnavailableError, build_game
-from tables.nflverse.models import PlayRow, ScheduleRow, TeamRow
+from tables.nflverse.models import NflverseRow, PlayRow, ScheduleRow, TeamRow
 
 from .conftest import FUTURE_ID, GAME_ID
 
@@ -90,8 +90,55 @@ def test_final_game_without_plays_is_unavailable(
         build_game(schedule[GAME_ID], teams, [])
 
 
+class _Pair(NflverseRow):
+    team_abbr: str
+    team_conf: str | None
+    team_color: str | None
+
+
 def test_read_rows_ignores_extra_columns_and_blanks() -> None:
-    data = b"team_abbr,team_name,team_nick,team_conf,team_division,team_color,extra\n"
-    data += b"PIT,Pittsburgh Steelers,Steelers,,,#000000,x\n"
-    (row,) = read_rows(data, TeamRow)
+    data = b"team_abbr,team_conf,team_color,extra\nPIT,,#000000,x\n"
+    (row,) = read_rows(data, _Pair)
     assert row.team_conf is None and row.team_color == "#000000"
+
+
+def test_game_details(football_game: FootballGame) -> None:
+    game = football_game.game
+    assert (game.stadium, game.roof, game.surface) == ("Acrisure Stadium", "outdoors", "grass")
+    assert (game.temperature, game.wind_speed, game.referee) == (77, 4, "Brad Rogers")
+    assert (game.home_coach, game.away_quarterback) == ("Mike McCarthy", "Cooper Rush")
+    assert (game.spread, game.over_under, game.home_moneyline) == (6.5, 40.5, -298)
+    assert (game.home_rest_days, game.division_game) == (7, False)
+
+
+def test_team_branding(football_game: FootballGame) -> None:
+    pit = next(t for t in football_game.teams if t.id == "nfl-pit")
+    assert (pit.secondary_color, pit.tertiary_color) == ("ffb612", "c60c30")
+    assert pit.logo_url == "https://a.espncdn.com/i/teamlogos/nfl/500/pit.png"
+
+
+def test_play_details(football_game: FootballGame) -> None:
+    by_id = {p.id: p for p in football_game.plays}
+    pass_play = by_id[f"{GAME_ID}-68"]
+    assert (pass_play.pass_length, pass_play.pass_location, pass_play.air_yards) == (
+        "short",
+        "right",
+        10,
+    )
+    assert pass_play.shotgun and pass_play.pass_attempt and not pass_play.sack
+    assert (pass_play.game_clock_seconds, pass_play.home_timeouts) == (3594, 3)
+    assert pass_play.expected_points_added == pytest.approx(-0.4058, abs=1e-4)
+    assert pass_play.success is False
+
+    penalty = by_id[f"{GAME_ID}-622"]
+    assert (penalty.penalty_type, penalty.penalty_yards) == ("Offensive Holding", 10)
+    assert penalty.penalty_team_id == "nfl-atl"
+
+    field_goal = by_id[f"{GAME_ID}-1956"]
+    assert (field_goal.field_goal_result, field_goal.kick_distance) == ("missed", 54)
+    assert by_id[f"{GAME_ID}-211"].sack
+
+
+def test_drive_details(football_game: FootballGame) -> None:
+    assert not football_game.drives[0].reached_red_zone
+    assert any(d.reached_red_zone for d in football_game.drives)
