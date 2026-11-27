@@ -58,6 +58,7 @@ class PlayerRow(Base):
     weight: Mapped[int | None]
     college: Mapped[str | None]
     headshot_url: Mapped[str | None]
+    jersey_number: Mapped[int | None]
     rookie_season: Mapped[int | None]
 
 
@@ -71,7 +72,7 @@ class GameRow(Base):
     season_type: Mapped[str]
     week: Mapped[int]
     start_time: Mapped[datetime] = mapped_column(UTCDateTime)
-    status_detail: Mapped[str]
+    overtime: Mapped[bool]
     home_score: Mapped[int]
     away_score: Mapped[int]
     neutral_site: Mapped[bool]

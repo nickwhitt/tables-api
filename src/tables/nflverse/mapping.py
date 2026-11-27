@@ -37,7 +37,7 @@ def build_game(
         season_type=season_type_of(schedule),
         week=schedule.week,
         start_time=_kickoff(schedule),
-        status_detail="Final/OT" if schedule.overtime else "Final",
+        overtime=bool(schedule.overtime),
         home_score=schedule.home_score,
         away_score=schedule.away_score,
         neutral_site=schedule.location == "Neutral",
@@ -191,6 +191,7 @@ def _player(gsis_id: str, row: PlayerRow | None, fallback_name: str | None) -> P
         weight=row.weight if row else None,
         college=row.college_name if row else None,
         headshot_url=row.headshot if row else None,
+        jersey_number=row.jersey_number if row else None,
         rookie_season=row.rookie_season if row else None,
     )
 

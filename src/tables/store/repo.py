@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from tables.domain.common import Game, Player, Team
+from tables.domain.common import Game, Player, SeasonType, Team
 from tables.domain.football import Drive, FootballGame, FootballPlay
 from tables.leagues import League
 from tables.store.db import DriveRow, FootballPlayRow, GameRow, PlayerRow, TeamRow
@@ -37,6 +37,7 @@ def list_games(
     league: League | None = None,
     season: int | None = None,
     week: int | None = None,
+    season_type: SeasonType | None = None,
     team_id: str | None = None,
     offset: int = 0,
     limit: int = 25,
@@ -49,6 +50,8 @@ def list_games(
         stmt = stmt.where(GameRow.season == season)
     if week is not None:
         stmt = stmt.where(GameRow.week == week)
+    if season_type is not None:
+        stmt = stmt.where(GameRow.season_type == season_type)
     if team_id is not None:
         stmt = stmt.where(or_(GameRow.home_team_id == team_id, GameRow.away_team_id == team_id))
 

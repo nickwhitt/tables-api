@@ -20,7 +20,8 @@ def _describe(fg: FootballGame) -> str:
     teams = {t.id: t.abbreviation for t in fg.teams}
     g = fg.game
     score = f"{teams[g.away_team_id]} {g.away_score} @ {teams[g.home_team_id]} {g.home_score}"
-    return f"{g.id:<18} {score:<18} {g.status_detail:<9} {len(fg.plays):>3} plays"
+    status = "Final/OT" if g.overtime else "Final"
+    return f"{g.id:<18} {score:<18} {status:<9} {len(fg.plays):>3} plays"
 
 
 def _print(report: IngestReport) -> None:

@@ -24,6 +24,7 @@ uv run tables serve --reload                      # API on :8000, Swagger UI at 
 Examples:
 
 ```
+GET /nfl/games/2025?filter[seasonType]=postseason # a season's postseason games
 GET /nfl/games/2026/1                         # a week's games
 GET /nfl/games/2026/1/phi                     # one game, by either team
 GET /nfl/games/2026/1/phi?include=drives,plays&fields[footballPlays]=clock,position,text

@@ -22,10 +22,17 @@ from tables.api.resources import (
     player_resource,
     team_resource,
 )
-from tables.domain.common import Game, make_player_id, make_team_id
+from tables.domain.common import Game, SeasonType, make_player_id, make_team_id
 from tables.jsonapi.document import JsonApiResponse
 from tables.jsonapi.errors import JsonApiError
-from tables.jsonapi.query import Fieldsets, Page, fieldsets_param, include_param, page_param
+from tables.jsonapi.query import (
+    Fieldsets,
+    Page,
+    fieldsets_param,
+    include_param,
+    known_filters,
+    page_param,
+)
 from tables.leagues import League
 from tables.store import repo
 
@@ -36,6 +43,17 @@ TeamPath = Path(description="Either team's abbreviation, e.g. phi")
 GAME_INCLUDES = ("homeTeam", "awayTeam", "homeQuarterback", "awayQuarterback")
 list_include = include_param(*GAME_INCLUDES)
 list_fields = fieldsets_param({t: FIELDS[t] for t in (GAMES, TEAMS, PLAYERS)})
+
+
+def season_type_filter(
+    season_type: SeasonType | None = Query(
+        None,
+        alias="filter[seasonType]",
+        description="Only regular season or only postseason games",
+    ),
+    _: None = Depends(known_filters("seasonType")),
+) -> SeasonType | None:
+    return season_type
 
 
 def _included(session: Session, games: list[Game], include: set[str], url: Urls) -> list:
@@ -56,6 +74,7 @@ def games_response(
     league: League,
     season: int | None = None,
     week: int | None = None,
+    season_type: SeasonType | None = None,
     page: Page,
     include: set[str],
     fields: Fieldsets,
@@ -65,6 +84,7 @@ def games_response(
         league=league,
         season=season,
         week=week,
+        season_type=season_type,
         offset=page.offset,
         limit=page.size,
     )
@@ -113,6 +133,7 @@ def router(league: League) -> APIRouter:
     def list_season(
         request: Request,
         season: int = SeasonPath,
+        season_type: SeasonType | None = Depends(season_type_filter),
         session: Session = Depends(get_session),
         page: Page = Depends(page_param),
         include: set[str] = Depends(list_include),
@@ -123,6 +144,7 @@ def router(league: League) -> APIRouter:
             session,
             league=league,
             season=season,
+            season_type=season_type,
             page=page,
             include=include,
             fields=fields,
@@ -134,6 +156,7 @@ def router(league: League) -> APIRouter:
         season: int = SeasonPath,
         week: int = WeekPath,
         session: Session = Depends(get_session),
+        _: None = Depends(known_filters()),
         page: Page = Depends(page_param),
         include: set[str] = Depends(list_include),
         fields: Fieldsets = Depends(list_fields),
@@ -156,6 +179,7 @@ def router(league: League) -> APIRouter:
         week: int = WeekPath,
         team: str = TeamPath,
         session: Session = Depends(get_session),
+        _: None = Depends(known_filters()),
         include: set[str] = Depends(include_param(*GAME_INCLUDES, "drives", "plays")),
         fields: Fieldsets = Depends(
             fieldsets_param({t: FIELDS[t] for t in (GAMES, TEAMS, PLAYERS, DRIVES, FOOTBALL_PLAYS)})
@@ -194,6 +218,7 @@ def router(league: League) -> APIRouter:
         week: int = WeekPath,
         team: str = TeamPath,
         session: Session = Depends(get_session),
+        _: None = Depends(known_filters()),
         fields: Fieldsets = Depends(fieldsets_param({DRIVES: FIELDS[DRIVES]})),
     ) -> JsonApiResponse:
         game = require_game(session, season, week, team)
@@ -217,6 +242,7 @@ def router(league: League) -> APIRouter:
         week: int = WeekPath,
         team: str = TeamPath,
         session: Session = Depends(get_session),
+        _: None = Depends(known_filters("period", "drive", "player")),
         period: int | None = Query(None, alias="filter[period]", ge=1),
         drive: str | None = Query(None, alias="filter[drive]", description="Drive id"),
         player: str | None = Query(

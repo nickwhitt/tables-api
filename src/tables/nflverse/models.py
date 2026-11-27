@@ -91,6 +91,7 @@ class PlayerRow(NflverseRow):
     weight: int | None  # pounds
     college_name: str | None
     headshot: str | None
+    jersey_number: int | None
     rookie_season: int | None
 
 

@@ -32,6 +32,22 @@ def include_param(*allowed: str) -> Callable[..., set[str]]:
     return dependency
 
 
+def known_filters(*allowed: str) -> Callable[..., None]:
+    """Rejects `filter[name]` parameters whose name is not in `allowed`."""
+
+    def dependency(request: Request) -> None:
+        for key in request.query_params:
+            if key.startswith("filter[") and key.endswith("]") and key[7:-1] not in allowed:
+                raise JsonApiError(
+                    400,
+                    "Unsupported filter",
+                    f"Cannot filter by '{key[7:-1]}'. Allowed: {', '.join(allowed)}.",
+                    parameter=key,
+                )
+
+    return dependency
+
+
 def fieldsets_param(known: Mapping[str, frozenset[str]]) -> Callable[..., Fieldsets]:
     """`known` maps each resource type to its valid field names."""
 

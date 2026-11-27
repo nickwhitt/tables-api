@@ -1,6 +1,17 @@
-from fastapi.testclient import TestClient
+from collections.abc import Iterator
 
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import sessionmaker
+
+from tables.api.app import create_app
+from tables.config import Settings
+from tables.domain.football import FootballGame
 from tables.jsonapi.document import MEDIA_TYPE
+from tables.nflverse.mapping import build_game
+from tables.nflverse.models import PlayerRow, PlayRow, ScheduleRow, TeamRow
+from tables.store.db import create_db_engine
+from tables.store.repo import save_football_game
 
 from .conftest import GAME_ID
 
@@ -107,6 +118,7 @@ def test_player(client: TestClient) -> None:
         assert (player["type"], player["id"]) == ("players", "nfl-00-0023459")
         assert player["attributes"]["displayName"] == "Aaron Rodgers"
         assert player["attributes"]["height"] == 74
+        assert player["attributes"]["jerseyNumber"] == 8
         assert player["links"]["self"].endswith("/nfl/players/00-0023459")
     fallback = client.get("/nfl/players/00-0038558").json()["data"]["attributes"]
     assert fallback["displayName"] == "D.Washington" and fallback["position"] is None
@@ -201,6 +213,63 @@ def test_latest_redirects_to_newest_week(client: TestClient) -> None:
     assert response.headers["cache-control"] == "no-cache"
     body = client.get("/nfl/games/latest").json()
     assert [g["id"] for g in body["data"]] == [GAME_ID]
+
+
+@pytest.fixture
+def two_type_client(
+    settings: Settings,
+    football_game: FootballGame,
+    schedule: dict[str, ScheduleRow],
+    teams: dict[str, TeamRow],
+    plays: list[PlayRow],
+    players: dict[str, PlayerRow],
+) -> Iterator[TestClient]:
+    """The fixture regular season game plus a copy played as a postseason game."""
+    row = schedule[GAME_ID].model_copy(
+        update={"game_id": "2026_19_ATL_PIT", "game_type": "WC", "week": 19}
+    )
+    copied = [p.model_copy(update={"game_id": row.game_id}) for p in plays]
+    engine = create_db_engine(settings.db_path)
+    with sessionmaker(engine).begin() as session:
+        save_football_game(session, football_game)
+        save_football_game(session, build_game(row, teams, copied, players))
+    engine.dispose()
+    with TestClient(create_app(settings)) as test_client:
+        yield test_client
+
+
+def test_filter_by_season_type(two_type_client: TestClient) -> None:
+    def ids(**params: str) -> list[str]:
+        body = two_type_client.get("/nfl/games/2026", params=params).json()
+        return [g["id"] for g in body["data"]]
+
+    assert ids() == [GAME_ID, "2026_19_ATL_PIT"]
+    assert ids(**{"filter[seasonType]": "regular"}) == [GAME_ID]
+    assert ids(**{"filter[seasonType]": "postseason"}) == ["2026_19_ATL_PIT"]
+    body = two_type_client.get("/nfl/games/2026", params={"filter[seasonType]": "postseason"})
+    assert body.json()["meta"]["total"] == 1
+    error = _error(two_type_client.get("/nfl/games/2026?filter[seasonType]=bogus"), 400)
+    assert error["source"]["parameter"] == "filter[seasonType]"
+
+
+def test_unknown_filters_are_rejected(client: TestClient) -> None:
+    for url in (
+        "/nfl/games/2026?filter[bogus]=1",
+        "/nfl/games/2026/1?filter[seasonType]=regular",
+        f"{GAME_URL}?filter[period]=1",
+        f"{GAME_URL}/drives?filter[bogus]=1",
+        f"{GAME_URL}/plays?filter[bogus]=1",
+        "/nfl/teams?filter[bogus]=1",
+        "/nfl/teams/pit?filter[bogus]=1",
+        "/nfl/players/00-0023459?filter[bogus]=1",
+    ):
+        error = _error(client.get(url), 400)
+        assert error["title"] == "Unsupported filter", url
+    assert (
+        "period, drive, player"
+        in _error(client.get(f"{GAME_URL}/plays?filter[x]=1"), 400)["detail"]
+    )
+    assert client.get(f"{GAME_URL}/plays?filter[period]=1").status_code == 200
 
 
 def _error(response, status: int) -> dict:  # type: ignore[no-untyped-def]

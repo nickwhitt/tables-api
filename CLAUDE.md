@@ -128,13 +128,15 @@ Decided 2026-11-26:
   `app.py` mounts one of each per `League` member.
 - Season and week are path segments, not `filter[...]` params. JSON:API doesn't prescribe
   URL structure. Query filters are kept only for things that aren't part of the hierarchy
-  (`filter[period]`, `filter[drive]` on plays).
+  (`filter[period]`, `filter[drive]` and `filter[player]` on plays, `filter[seasonType]`
+  on a season's games).
 - Season, week and team identify one game, because an NFL team plays at most once a
   week. nflverse numbers postseason weeks 19-22, continuing from the regular season, so
   no season-type segment is needed.
-- Game lists always start at a season. Unfiltered `/{league}/games` and the team game
-  lists (`/{league}/teams/{team}/games[/{season}]`) were removed as unbounded or
-  redundant for a weekly recap.
+- Game lists always start at a season. Unfiltered `/{league}/games` and
+  `/{league}/teams/{team}/games` were removed because they grow without bound.
+  `/{league}/teams/{team}/games/{season}` was removed because it repeats
+  `/{league}/games/{season}`, which holds the same games.
 - `/{league}/games/latest` redirects (307, `no-cache`, query string kept) to the newest
   week with any stored game, so clients need not know the season or week. It is registered
   before `/{season}`. Redirecting keeps one canonical `self` URL per list. With no stored
@@ -157,6 +159,10 @@ Decided 2026-11-26:
   dynamically for this.
 - To-many relationships (`drives`, `plays`) only include linkage `data` when the
   related resources are in `included`. They always have a `related` link.
+- An unknown `filter[name]` is a 400 on every endpoint, with the allowed names listed,
+  like unknown `include` and `fields` values. FastAPI would otherwise ignore it and
+  return unfiltered data. Each endpoint declares its filters and `known_filters` checks
+  the rest.
 - `JsonApiModel` leaves out None members, because JSON:API treats absent and null
   differently. Relationship `data` is the exception: an explicit None is sent as
   `null`, meaning "no related resource".
@@ -183,10 +189,11 @@ Decided 2026-11-26:
 - Players are the starting quarterbacks and those credited on an ingested play as passer,
   rusher, receiver, kicker or returner, so every player a game or play links to resolves. Games link to
   their quarterbacks with to-one `homeQuarterback` and `awayQuarterback` relationships
-  (with `include`), not name attributes, so a name has one source. Details come from the players file. An id missing
-  from it gets a player with the schedule's or play's name and no other attributes, rather
-  than a dangling link. A player carries no team, because it changes; use the play's
-  `possessionTeam`. There is no player list (it would be unbounded), no player stats
+  (with `include`), not name attributes, so a name has one source. Details come from the
+  players file. An id missing from it gets a player with the schedule's or play's name and
+  no other attributes, rather than a dangling link. A player carries no team, because it changes; use the play's
+  `possessionTeam`. `jerseyNumber` is nflverse's most recent number, so it can be wrong
+  for past seasons. There is no player list (it would be unbounded), no player stats
   (clients sum plays) and no player route under `games`.
 - Plays link to `passer`, `rusher`, `receiver`, `kicker` and `returner` (to-one, with
   `include` on the play list) and filter by `filter[player]`, which matches any role.
@@ -195,9 +202,9 @@ Decided 2026-11-26:
   one of those kinds, so each pair collapses to one role. Tacklers, the interceptor and
   the sacker are not linked.
 - Deliberately not exposed: the other player columns (tacklers, laterals, per-player
-  stats and jersey numbers), the cumulative `total_*_epa`/`wpa` columns, the minor kickoff
-  and punt flags, `play_clock` (always 0), cross-reference ids (ESPN, PFR, PFF) and the
-  drive start and end play ids.
+  stats), the cumulative `total_*_epa`/`wpa` columns, the minor kickoff and punt flags,
+  `play_clock` (always 0), cross-reference ids (ESPN, PFR, PFF) and the drive start and
+  end play ids.
 - Play rows include non-plays (`game_start`, `timeout`, `end_quarter`, `end_game`).
 - `playType` is nflverse's `play_type_nfl` in lowercase. Drive `startReason`/`endReason`
   are its drive transitions in lowercase.

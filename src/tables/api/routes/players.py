@@ -6,7 +6,7 @@ from tables.api.resources import FIELDS, PLAYERS, PlayerDocument, Urls, player_r
 from tables.domain.common import make_player_id
 from tables.jsonapi.document import JsonApiResponse
 from tables.jsonapi.errors import JsonApiError
-from tables.jsonapi.query import Fieldsets, fieldsets_param
+from tables.jsonapi.query import Fieldsets, fieldsets_param, known_filters
 from tables.leagues import League
 from tables.store import repo
 
@@ -17,7 +17,10 @@ player_fields = fieldsets_param({PLAYERS: FIELDS[PLAYERS]})
 
 def router(league: League) -> APIRouter:
     api = APIRouter(
-        prefix=f"/{league}/players", tags=[f"{league} players"], responses=ERROR_RESPONSES
+        prefix=f"/{league}/players",
+        tags=[f"{league} players"],
+        responses=ERROR_RESPONSES,
+        dependencies=[Depends(known_filters())],
     )
 
     @api.get("/{player}", response_model=PlayerDocument, summary="One player")

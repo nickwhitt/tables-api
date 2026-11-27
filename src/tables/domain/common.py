@@ -18,7 +18,6 @@ class DomainModel(BaseModel):
 
 
 class SeasonType(StrEnum):
-    PRESEASON = "preseason"
     REGULAR = "regular"
     POSTSEASON = "postseason"
 
@@ -76,6 +75,7 @@ class PlayerAttributes(DomainModel):
     weight: int | None = Field(description="Pounds")
     college: str | None
     headshot_url: str | None
+    jersey_number: int | None = Field(description="Most recent jersey number")
     rookie_season: int | None
 
 
@@ -89,7 +89,7 @@ class GameAttributes(DomainModel):
     season_type: SeasonType
     week: int
     start_time: datetime
-    status_detail: str = Field(description='"Final" or "Final/OT"')
+    overtime: bool = Field(description="Went to overtime")
     home_score: int
     away_score: int
     neutral_site: bool

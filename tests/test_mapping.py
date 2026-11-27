@@ -16,7 +16,7 @@ def test_game(football_game: FootballGame) -> None:
     assert game.id == GAME_ID
     assert (game.season, game.season_type, game.week) == (2026, SeasonType.REGULAR, 1)
     assert game.start_time == datetime(2026, 9, 13, 17, 0, tzinfo=UTC)  # 1:00 pm EDT
-    assert game.status_detail == "Final"
+    assert not game.overtime
     assert (game.home_team_id, game.home_score) == ("nfl-pit", 20)
     assert (game.away_team_id, game.away_score) == ("nfl-atl", 13)
     assert not game.neutral_site
@@ -72,7 +72,7 @@ def test_overtime_and_neutral_site(
 ) -> None:
     row = schedule[GAME_ID].model_copy(update={"overtime": 1, "location": "Neutral"})
     game = build_game(row, teams, plays).game
-    assert game.status_detail == "Final/OT"
+    assert game.overtime
     assert game.neutral_site
 
 
@@ -151,6 +151,7 @@ def test_players_are_the_ones_credited_on_plays(football_game: FootballGame) -> 
     rodgers = next(p for p in football_game.players if p.id == "nfl-00-0023459")
     assert (rodgers.display_name, rodgers.position, rodgers.height) == ("Aaron Rodgers", "QB", 74)
     assert rodgers.headshot_url and rodgers.birth_date
+    assert rodgers.jersey_number == 8
     play_ids = {
         i
         for p in football_game.plays

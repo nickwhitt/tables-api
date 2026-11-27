@@ -13,7 +13,7 @@ from tables.api.resources import (
 from tables.domain.common import Team, make_team_id
 from tables.jsonapi.document import JsonApiResponse
 from tables.jsonapi.errors import JsonApiError
-from tables.jsonapi.query import Fieldsets, fieldsets_param
+from tables.jsonapi.query import Fieldsets, fieldsets_param, known_filters
 from tables.leagues import League
 from tables.store import repo
 
@@ -23,7 +23,12 @@ team_fields = fieldsets_param({TEAMS: FIELDS[TEAMS]})
 
 
 def router(league: League) -> APIRouter:
-    api = APIRouter(prefix=f"/{league}/teams", tags=[f"{league} teams"], responses=ERROR_RESPONSES)
+    api = APIRouter(
+        prefix=f"/{league}/teams",
+        tags=[f"{league} teams"],
+        responses=ERROR_RESPONSES,
+        dependencies=[Depends(known_filters())],
+    )
 
     def require_team(session: Session, team: str) -> Team:
         found = repo.get_team(session, make_team_id(league, team))
